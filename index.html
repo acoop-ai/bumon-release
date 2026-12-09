@@ -1,0 +1,158 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://accounts.google.com/gsi/client; connect-src 'self' https://script.google.com https://script.googleusercontent.com; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; frame-src https://accounts.google.com; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<title>部門損益転記</title>
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="mitsubachi.css?v=0.1.0">
+<link rel="stylesheet" href="styles.css?v=0.1.0">
+</head>
+<body>
+<header class="top" role="banner">
+  <button type="button" class="hb menu" id="menu" aria-controls="side" aria-expanded="false" aria-label="目次" title="目次">☰<span class="mid"> 目次</span></button>
+  <div class="nav">
+    <button type="button" class="hb" id="back" disabled title="ひとつ前に見ていた所へ戻る" aria-label="ひとつ前に戻る">←<span class="mid"> <span class="long">ひとつ前に</span>戻る</span></button>
+    <button type="button" class="hb" id="totop" title="いちばん上へ" aria-label="↑ TOP">↑<span class="mid"> TOP</span></button>
+  </div>
+  <div class="name">部門損益転記</div>
+  <div class="right">
+    <div class="month"><span class="hl">作る月</span><strong class="mv" id="monthLbl">—</strong><span class="mb" id="baseLbl"></span></div>
+    <button type="button" class="hb adm po-only" id="adminBtn" title="管理（PO だけ）を開く" aria-label="管理（PO だけ）を開く" hidden>管理</button>
+    <button type="button" class="hb" id="guideBtn" aria-haspopup="dialog" aria-label="？ 利用ガイド" title="利用ガイド">？ <span class="long">利用ガイド</span></button>
+    <span class="who" id="who"></span>
+    <button type="button" class="hb" id="logout" hidden>ログアウト</button>
+  </div>
+</header>
+
+<aside class="side" id="side" aria-label="画面の目次">
+  <h2>画面</h2>
+  <ol id="tree">
+    <li><a href="#make" data-sec="make"><span>作る</span></a>
+      <ol class="sub">
+        <li><a href="#colIn" data-sec="colIn"><span>1 元データを入れる</span><span class="cnt" id="cnt-in">0/4</span></a></li>
+        <li><a href="#colOut" data-sec="colOut"><span>2 確かめてダウンロード</span></a></li>
+      </ol>
+    </li>
+    <li class="po-only" hidden><a href="#admin" data-sec="admin"><span>管理</span><span class="cnt">PO</span></a>
+      <ol class="sub">
+        <li><a href="#books" data-sec="books"><span>月の本</span><span class="cnt" id="cnt-books">0</span></a></li>
+        <li><a href="#closing" data-sec="closing"><span>閉店の答え</span><span class="cnt" id="cnt-closing">0</span></a></li>
+        <li><a href="#slotsSec" data-sec="slotsSec"><span>費用の枠の表</span><span class="cnt" id="cnt-slots">0</span></a></li>
+        <li><a href="#log" data-sec="log"><span>記録</span></a></li>
+      </ol>
+    </li>
+  </ol>
+  <p class="note build" id="build"></p>
+  <div class="mlogout"><span class="who" id="who2"></span> <button type="button" class="btn sm" id="logout2">ログアウト</button></div>
+</aside>
+
+<main id="main">
+  <div class="verbar" id="verBar" role="status" hidden></div>
+  <section class="screen" id="make" aria-label="作る">
+    <div class="col" id="colIn" aria-labelledby="h-in">
+      <h2 class="stp" id="h-in"><span class="no">1</span><span class="tx">元データを入れる</span><span class="lead1">②売上・③部門別集計表・④人件費・⑤労働時間（4本まとめて・名前は何でも）</span></h2>
+      <div class="inrow">
+        <div class="drop" id="drop" tabindex="0" role="button" aria-label="元データを選ぶ（ここへドラッグでも入れられます）">
+          <span class="hlm" id="dropMark" hidden>元データを入れてください</span>
+          <span class="big">ここへドラッグ</span>
+          <button type="button" class="btn main" id="pick">ファイルを選ぶ</button>
+          <input type="file" id="file" accept=".xlsx,.xlsm,.csv" multiple hidden>
+          <div class="dev" id="devBox" hidden></div>
+        </div>
+        <div class="instat">
+          <div class="inwait" id="inWait"></div>
+          <div class="cards" id="cards" role="list" aria-label="入れた元データ"></div>
+          <div class="stopbox" id="stopBox" role="alert" hidden></div>
+          <div class="closebox" id="closeBox" aria-live="polite" hidden></div>
+          <div class="tools"><button type="button" class="btn sm" id="clear" hidden>入れた元データを外す</button></div>
+        </div>
+      </div>
+    </div>
+    <div class="col" id="colOut" aria-labelledby="h-out">
+      <h2 class="stp" id="h-out"><span class="no">2</span><span class="tx">確かめてダウンロード</span><span class="wt">— 4本そろうとここに出ます</span></h2>
+      <div class="outtop" id="outTop" hidden>
+        <span class="hlm" id="dlMark" hidden>ここからダウンロード</span>
+        <button type="button" class="btn main dl" id="dlBtn" disabled>ダウンロード</button>
+        <span class="msg" id="outMsg" aria-live="polite"></span>
+      </div>
+      <div id="outNotes"></div>
+      <p class="xlcap" id="xlCap" hidden></p>
+      <div class="xlbar" id="xlBar" hidden>
+        <div class="sheets" id="sheetTabs" role="group" aria-label="シート"></div>
+      </div>
+      <div class="tbl xlwrap" id="xlWrap" hidden></div>
+    </div>
+  </section>
+
+  <div class="admin" id="admin" hidden>
+    <section class="screen" id="books" aria-labelledby="h-books" hidden>
+      <h2 id="h-books">月の本</h2>
+      <p class="lead">窓口に置いた検討表です。次の月は、前の月の「使う」版を土台に作ります。手で直した本は「直した本を入れる」で入れ替えます（前の版は残ります）。</p>
+      <div class="tools"><button type="button" class="btn" id="pickFixed">直した本を入れる</button><input type="file" id="fixedFile" accept=".xlsx" hidden><span class="msg" id="booksMsg" aria-live="polite"></span></div>
+      <div id="fixCheck"></div>
+      <div class="tbl"><table class="t" id="tBooks"><thead><tr><th>月</th><th>版</th><th>状態</th><th>きっかけ</th><th>入れた人</th><th>入れた日時</th><th class="num">大きさ</th><th>する</th></tr></thead><tbody></tbody></table></div>
+    </section>
+
+    <section class="screen" id="closing" aria-labelledby="h-closing" hidden>
+      <h2 id="h-closing">閉店の答え</h2>
+      <p class="lead">売上が無いのに費用・人件費が残る店への答えです。次に作るときも、この答えを使います。答えを消すと、次に作るときにまた聞きます。</p>
+      <div class="tools"><span class="msg" id="closingMsg" aria-live="polite"></span></div>
+      <div class="tbl"><table class="t" id="tClosing"><thead><tr><th>店</th><th>答え</th><th>答えた月</th><th>入れた人</th><th>入れた日時</th><th>変える</th></tr></thead><tbody></tbody></table></div>
+    </section>
+
+    <section class="screen" id="slotsSec" aria-labelledby="h-slots" hidden>
+      <h2 id="h-slots">費用の枠の表</h2>
+      <p class="lead">③部門別集計表の列を、どの店に当てるかの表です。店が増えた・減ったときだけ入れ替えます（JSON の表）。</p>
+      <p class="sumline" id="slotsSum"></p>
+      <div class="tools"><button type="button" class="btn" id="pickSlots">表を入れ替える</button><input type="file" id="slotsFile" accept=".json,application/json" hidden><span class="msg" id="slotsMsg" aria-live="polite"></span></div>
+      <details class="allf" id="slotsAll"><summary>全部を見る</summary>
+        <div class="tbl"><table class="t" id="tSlots"><thead><tr><th>店</th><th class="num">枠の段</th><th class="num">枠</th></tr></thead><tbody></tbody></table></div>
+      </details>
+    </section>
+
+    <section class="screen" id="log" aria-labelledby="h-log" hidden>
+      <h2 id="h-log"><button type="button" class="fold" data-fold="log" aria-expanded="false" aria-controls="logBody"><span class="ft">記録</span><span class="fh2">押すと開きます</span></button></h2>
+      <div class="foldbody" id="logBody" hidden>
+        <div class="tools"><button type="button" class="btn sm" id="loadLog">読み直す</button><span class="msg" id="logMsg" aria-live="polite"></span></div>
+        <div class="tbl"><table class="t" id="tLog"><thead><tr><th>時刻</th><th>メール</th><th>操作</th><th>月</th><th>版</th><th class="wrap">中身</th></tr></thead><tbody></tbody></table></div>
+      </div>
+    </section>
+  </div>
+  <p class="ai-note">生成物の作成にAIを利用しています。</p>
+</main>
+
+<div class="overlay" id="loginBox" role="dialog" aria-modal="true" aria-labelledby="loginTitle">
+  <div class="login">
+    <h1 id="loginTitle">部門損益転記</h1>
+    <p>会社のアカウントでログインしてください。</p>
+    <div class="accounts" id="accounts"></div>
+    <p class="err" id="loginErr" role="alert"></p>
+  </div>
+</div>
+
+<div class="overlay" id="guideBox" role="dialog" aria-modal="true" aria-labelledby="guideTitle" hidden>
+  <div class="guide">
+    <div class="gbar"><h2 id="guideTitle">部門損益転記利用ガイド</h2><button type="button" id="guideClose" aria-label="戻る（閉じる）">← 戻る<span class="mid">（閉じる）</span></button></div>
+    <div class="gin"><nav id="guideNav" aria-label="利用ガイドの目次"></nav><div class="gbody" id="guideBody" tabindex="0"><p class="empty">読み込み中…</p></div></div>
+  </div>
+</div>
+<div class="veil" id="busy" hidden></div>
+<div class="toast" id="toast" role="status" hidden></div>
+
+<script src="config.js?v=0.1.0"></script>
+<script src="engine/zip.js?v=0.1.0"></script>
+<script src="engine/xlsx.js?v=0.1.0"></script>
+<script src="engine/formula.js?v=0.1.0"></script>
+<script src="engine/norm.js?v=0.1.0"></script>
+<script src="engine/inputs.js?v=0.1.0"></script>
+<script src="engine/book.js?v=0.1.0"></script>
+<script src="engine/transfer.js?v=0.1.0"></script>
+<script src="engine/view.js?v=0.1.0"></script>
+<script src="login.js?v=0.1.0"></script>
+<script src="mitsubachi.js?v=0.1.0"></script>
+<script src="app.js?v=0.1.0"></script>
+</body>
+</html>
