@@ -1,4 +1,4 @@
-// 部門損益転記の画面（0.1.3）: 画面は「作る」と「管理（PO だけ）」の2つ。
+// 部門損益転記の画面（0.1.4）: 画面は「作る」と「管理（PO だけ）」の2つ。
 //   作る＝上に「1 元データを入れる」（受け口の横に ②③④⑤ と土台の札・止まる理由・閉店の確かめ）・その下に「2 確かめてダウンロード」（Excel と同じ見た目の表・単月と累計のタブ）。
 //   元データを入れる前の 2 は、窓口のいちばん新しい本（例 8月）をそのまま見せて落とせる（控えない）。
 //   元データ4本がそろうと、ブラウザの中で、窓口（GAS）に置いた前の月の本を土台に検討表を作る（元データのファイルは外へ出さない）。
@@ -12,7 +12,7 @@
   var C = window.APP_CONFIG || {};
   var I = window.BumonInputs, T = window.BumonTransfer, V = window.BumonView, L = window.BumonLogin, BK = window.BumonBook;
   var MB = window.Mitsubachi || null; // ミツバチの部品（_共通\ミツバチ の写し）。読めない端末では字だけで待つ
-  var APP_BUILD = 'bumon-web-0.1.3'; // 画面の版（ver.js と同じ字。公開のたびに上げる）
+  var APP_BUILD = 'bumon-web-0.1.4'; // 画面の版（ver.js と同じ字。公開のたびに上げる）
   var SESSION_KEY = 'bumon-transfer-session-v1';
   var KINDS = ['sales', 'cost', 'personnel', 'labor'];
   var KIND_SHORT = { sales: '②売上', cost: '③部門別集計表', personnel: '④人件費', labor: '⑤労働時間' };
@@ -197,8 +197,8 @@
   }
   function currentBook(month) { var hit = null; (state.ws ? state.ws.books : []).forEach(function (b) { if (b.month === month && b.state === '使う') hit = b; }); return hit; }
   function storedAnswers() { var o = {}; (state.ws ? state.ws.closing : []).forEach(function (x) { if (x && /^\d{1,6}$/.test(String(x.code))) o[x.code] = { closed: !!x.closed, month: x.month || '' }; }); return o; }
-  /** 作るときに渡す閉店の答え（窓口の答え＋この画面で答えた分）: { 店番: true 閉店 / false 続ける } */
-  function answersNow() { var o = {}, s = storedAnswers(); Object.keys(s).forEach(function (k) { o[k] = s[k].closed; }); Object.keys(state.answers).forEach(function (k) { o[k] = state.answers[k]; }); return o; }
+  /** 作るときに渡す閉店の答え（作る月に窓口で答えた分＋この画面で答えた分）: { 店番: true 閉店 / false 続ける }。前の月の答えは使わない＝毎月聞く（2026-12-09 PO） */
+  function answersNow() { var o = {}, s = storedAnswers(); Object.keys(s).forEach(function (k) { if (s[k].month === state.month) o[k] = s[k].closed; }); Object.keys(state.answers).forEach(function (k) { o[k] = state.answers[k]; }); return o; }
   /** 前の月の本（窓口から1回だけ受け取って覚える） */
   function baseOf(month) {
     var cur = currentBook(month);
@@ -458,19 +458,20 @@
     sb.hidden = !reasons.length;
     renderClose();
   }
-  /** 閉店の確かめ: 売上が無いのに費用・人件費が残る店（1店1行・閉店／続ける）。答えた店は窓口に残り、次の月も同じ答えを使う */
+  /** 閉店の確かめ: 売上が無いのに費用・人件費が残る店（1店1行・閉店／続ける）。毎月聞く（前の月の答えは店名の横に出すだけ） */
   function renderClose() {
     var box = $('closeBox'); clear(box);
     var r = state.result;
     if (!r || !r.closing.suspects.length) { box.hidden = true; return; }
     var all = answersNow(), stored = storedAnswers();
     var left = r.closing.suspects.filter(function (s) { return !Object.prototype.hasOwnProperty.call(all, s.store_code); }).length;
-    box.appendChild(el('p', { class: 'ch' }, el('strong', { text: left ? '閉店の確かめ: あと ' + left + ' 店' : '閉店の確かめ: 答えました' }), el('span', { class: 'of', text: '売上が無いのに、費用・人件費が残っている店です。閉店ならゼロにします。' })));
+    box.appendChild(el('p', { class: 'ch' }, el('strong', { text: left ? '閉店の確かめ: あと ' + left + ' 店' : '閉店の確かめ: 答えました' }), el('span', { class: 'of', text: '売上が無いのに、費用・人件費が残っている店です（毎月聞きます）。閉店なら、その月の単月から外します（累計には足します）。' })));
     var ul = el('ul');
     r.closing.suspects.forEach(function (s) {
       var a = Object.prototype.hasOwnProperty.call(all, s.store_code) ? all[s.store_code] : null;
       var nums = '粗利の費用 ' + fmtNum(s.gross_total, 0) + '・売上割の費用 ' + fmtNum(s.sales_alloc, 0) + '・一般管理費 ' + fmtNum(s.ga_total, 0) + '・人件費 ' + fmtNum(s.personnel, 0) + '（千円）・労働時間 ' + fmtNum(s.labor_hours, 1);
-      var past = stored[s.store_code] && !Object.prototype.hasOwnProperty.call(state.answers, s.store_code) ? '（前の答え' + (stored[s.store_code].month ? '・' + mLabel(stored[s.store_code].month) : '') + '）' : '';
+      var st = stored[s.store_code];
+      var past = st && st.month !== state.month ? '（' + (st.month ? mLabel(st.month) + 'は' : '前は') + (st.closed ? '閉店' : '続ける') + '）' : '';
       ul.appendChild(el('li', { class: a === null ? '' : 'done' },
         el('span', { class: 'nm' }, String(s.store_name), el('span', { class: 'cd', text: '店番 ' + s.store_code + past })),
         el('span', { class: 'nums', text: nums }),

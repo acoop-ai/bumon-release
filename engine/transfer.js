@@ -200,9 +200,13 @@
     cell.f = f; cell.fAttrs = ''; cell.t = undefined; cell.v = null; cell.dirty = true;
   };
   SheetIO.prototype.hideRow = function (r) {
-    var row = this.md.byRow.get(r); if (!row) return;
-    if (/\bhidden="1"/.test(row.attrs)) return;
-    row.attrs = row.attrs.replace(/\s+hidden="[^"]*"/, '') + ' hidden="1"'; row.dirty = true;
+    var row = this.md.byRow.get(r); if (!row) return false;
+    if (/\bhidden="(1|true)"/.test(row.attrs)) return false;
+    row.attrs = row.attrs.replace(/\s+hidden="[^"]*"/, '') + ' hidden="1"'; row.dirty = true; return true;
+  };
+  SheetIO.prototype.showRow = function (r) {
+    var row = this.md.byRow.get(r); if (!row || !/\bhidden="(1|true)"/.test(row.attrs)) return false;
+    row.attrs = row.attrs.replace(/\s+hidden="[^"]*"/, ''); row.dirty = true; return true;
   };
   SheetIO.prototype.code = function (r) { return N.storeCode(this.py(r, COL.B)); };
   SheetIO.prototype.dept = function (r) { return nk(this.py(r, COL.G)); };
@@ -276,6 +280,158 @@
     idx.rows.forEach(function (r, k) { if (codes.has(unkey(k)[0])) list.push(r); });
     idx.totals.forEach(function (r, code) { if (codes.has(code)) list.push(r); });
     clearCells(ws, list, DATA_COLS);
+  }
+
+  // ── 表に出す店（2026-12-09 PO）: データの無い店は行を隠す（消さない＝式と合計が崩れず、データが戻れば出す） ──
+  //   単月＝その月にデータ（売上・費用・人件費・時間）が無い店／累計＝4月からデータが無い店。
+  //   親子店舗＝データのある店が2店そろう月だけ単月に出す。そろわなくなった月から、累計は前の月末の数字で止めて、表の上（H3）に注記。
+  //   親子店舗の名前は、年度の初め（4月）にだけ、データの無い店の字を抜いて直す。
+  var OYAKO = '親子店舗';
+  var NOTE_ROW = 3, NOTE_COL = 8; // H3＝表の上の空いた行・固定した列（A〜G）のすぐ右（1〜5 行目は送っても残る・開いた位置で見え、右の空いたセルへはみ出して読める。固定した列の中は画面の表ではみ出せない）
+  function noteText(wy) { var v = wy.py(NOTE_ROW, NOTE_COL); return typeof v === 'string' ? v : ''; }
+  function hasValue(ws, r) {
+    for (var i = 0; i < SINGLE_COLS.length; i++) {
+      var x = ws.cell(r, SINGLE_COLS[i]); if (!x || x.f !== null) continue; // 値を入れる列だけ（式の古い答えは見ない）
+      var v = N.toFloat(ws.wb.valueOf(x)); if (v !== 0 && isFinite(v)) return true;
+    }
+    return false;
+  }
+  function storeBlocks(ws) {
+    var m = new Map();
+    for (var r = 6; r <= ws.maxRow; r++) { var code = ws.code(r), dept = ws.dept(r); if (!code || !dept) continue; if (!m.has(code)) m.set(code, []); m.get(code).push(r); }
+    return m;
+  }
+  function nameAt(ws, r) { var v = ws.py(r, COL.C); return v === null || typeof v === 'object' ? '' : N.pyStr(v, '').trim(); }
+  /** データの無い店を隠し、データのある店は出す（ベーカリーの行は隠したまま）→ { active: 店番 → データがあるか, hidden: [店名] } */
+  function showStores(ws, keepBakeryHidden) {
+    var active = new Map(), hidden = [];
+    storeBlocks(ws).forEach(function (rows, code) {
+      var on = rows.some(function (r) { return hasValue(ws, r); });
+      active.set(code, on);
+      rows.forEach(function (r) { if (!on) ws.hideRow(r); else if (!(keepBakeryHidden && ws.dept(r) === 'ベーカリー')) ws.showRow(r); });
+      if (!on) hidden.push(nameAt(ws, rows[0]) || code);
+    });
+    return { active: active, hidden: hidden };
+  }
+  /** 親子店舗の欄: 名前・行・足している店（式が指す行の店）・式が生きているか（止めた欄は値だけ） */
+  function oyakoBlocks(ws) {
+    var out = [], cur = null;
+    for (var r = 6; r <= ws.maxRow; r++) {
+      if (nk(ws.py(r, 5)) !== OYAKO || !ws.dept(r)) { cur = null; continue; }
+      var name = nameAt(ws, r);
+      if (!cur || cur.name !== name) { cur = { name: name, rows: [], members: [], live: false }; out.push(cur); }
+      cur.rows.push(r);
+    }
+    out.forEach(function (b) {
+      var seen = {};
+      b.rows.forEach(function (r) {
+        var row = ws.md.byRow.get(r); if (!row) return;
+        row.cells.forEach(function (c) {
+          if (c.f === null || c.c < COL.D || c.c > COL.AF) return;
+          b.live = true;
+          var re = /\$?[A-Z]{1,3}\$?(\d+)/g, m;
+          while ((m = re.exec(c.f))) {
+            var rr = Number(m[1]); if (b.rows.indexOf(rr) >= 0) continue;
+            var code = ws.code(rr); if (!code || seen[code]) continue;
+            seen[code] = 1; b.members.push({ code: code, name: nameAt(ws, rr) });
+          }
+        });
+      });
+    });
+    return out;
+  }
+  function activeCount(b, active) { return b.members.filter(function (m) { return active.get(m.code); }).length; }
+  /** 単月: データのある店が2店そろう親子店舗だけ出す → 名前 → 出すか */
+  function showOyakoSingle(ws, active) {
+    var out = {}, off = [];
+    oyakoBlocks(ws).forEach(function (b) {
+      var on = b.live && activeCount(b, active) >= 2;
+      b.rows.forEach(function (r) { if (on) ws.showRow(r); else ws.hideRow(r); });
+      out[b.name] = on; if (!on) off.push(b.name);
+    });
+    return { on: out, off: off };
+  }
+  /** 累計の親子店舗を前の月末の数字で止める（写した前の月の累計の答えを値にする）・注記を表の上（H3）に足す */
+  function freezeOyako(wy, b, target) {
+    b.rows.forEach(function (r) {
+      var row = wy.md.byRow.get(r); if (!row) return;
+      row.cells.slice().forEach(function (c) {
+        if (c.f === null || c.c < COL.D || c.c > COL.AF) return;
+        var v = wy.wb.valueOf(c);
+        wy.put(r, c.c, typeof v === 'number' && isFinite(v) ? v : null);
+      });
+    });
+    var p = parseSheet(target), pm = p.m === 1 ? 12 : p.m - 1, cur = noteText(wy);
+    var add = '※' + b.name + 'は' + p.m + '月から単月なし。累計は' + pm + '月末の数字';
+    if (cur && cur.charAt(0) !== '※') return; // 人が書いた字には足さない（知らせには出る）
+    putNote(wy, cur ? cur + '　' + add : add);
+  }
+  function putNote(wy, text) {
+    wy.put(NOTE_ROW, NOTE_COL, text);
+    var cell = wy.cell(NOTE_ROW, NOTE_COL), row = wy.md.byRow.get(NOTE_ROW);
+    if (text !== null && cell) { var rs = /\bs="(\d+)"/.exec(row ? row.attrs : ''); cell.s = rs ? rs[1] : '0'; } // 行の書式（縮小しない）にする。元の書式が「セルに合わせて縮小」だと、字が読めないほど小さくなる
+  }
+  /** 累計: 単月で出さなくなった月に止める・止めた欄は年度の初めに空けて隠す・ほかは2店にデータがあれば出す */
+  function showOyakoYtd(wy, single, active, target, isApril) {
+    var frozen = [], cleared = [], off = [];
+    oyakoBlocks(wy).forEach(function (b) {
+      if (!b.live) { // 止めた欄（値だけ）
+        if (isApril) { b.rows.forEach(function (r) { clearRowExceptKeep(wy, r); wy.hideRow(r); }); cleared.push(b.name); return; }
+        var any = b.rows.some(function (r) { return hasValue(wy, r); });
+        b.rows.forEach(function (r) { if (any) wy.showRow(r); else wy.hideRow(r); });
+        if (!any) off.push(b.name);
+        return;
+      }
+      var n = activeCount(b, active);
+      if (!isApril && single[b.name] === false && n >= 2) { freezeOyako(wy, b, target); b.rows.forEach(function (r) { wy.showRow(r); }); frozen.push(b.name); return; }
+      b.rows.forEach(function (r) { if (n >= 2) wy.showRow(r); else wy.hideRow(r); });
+      if (n < 2) off.push(b.name);
+    });
+    if (cleared.length && noteText(wy).charAt(0) === '※') putNote(wy, null); // 年度の初め: 止めた欄の注記も外す
+    return { frozen: frozen, cleared: cleared, off: off };
+  }
+  /** 親子店舗の新しい名前: 名前の字を、足している店の頭の字に当て、データの無い店の字（と、どの店にも当たらない字）を抜く。当たらない店があれば変えない */
+  function oyakoName(name, members, isOn) {
+    var own = []; for (var i = 0; i < name.length; i++) own.push(null);
+    var ok = members.every(function (m) {
+      for (var len = Math.min(m.name.length, name.length); len >= 1; len--) {
+        var pre = m.name.slice(0, len), from = 0, at;
+        while ((at = name.indexOf(pre, from)) >= 0) {
+          var free = true; for (var j = at; j < at + len; j++) if (own[j] !== null) free = false;
+          if (free) { for (var k2 = at; k2 < at + len; k2++) own[k2] = m.code; return true; }
+          from = at + 1;
+        }
+      }
+      return false;
+    });
+    if (!ok) return name;
+    var out = ''; for (var q = 0; q < name.length; q++) if (own[q] !== null && isOn(own[q])) out += name[q];
+    return out || name;
+  }
+  /** 前に作った月のシートにも同じ決まりで出す・隠す（土台を作り直すとき用。値も式も変えない）→ { hidden, oyakoOff } */
+  function tidyPast(wb, name) {
+    var ws = new SheetIO(wb, name), keep = bakeryHidden(name.replace(/累計$/, ''));
+    var vis = showStores(ws, keep), off = [];
+    oyakoBlocks(ws).forEach(function (b) {
+      var on = (!b.live && b.rows.some(function (r) { return hasValue(ws, r); })) || (b.live && activeCount(b, vis.active) >= 2);
+      b.rows.forEach(function (r) { if (on) ws.showRow(r); else ws.hideRow(r); });
+      if (!on) off.push(b.name);
+    });
+    return { hidden: vis.hidden, oyakoOff: off };
+  }
+  /** 年度の初め（4月）: 単月で出す親子店舗の名前を直す（単月・累計の両方）→ [{ from, to }] */
+  function renameOyako(ws, wy, active) {
+    var stores = {}; storeBlocks(ws).forEach(function (rows) { stores[nameAt(ws, rows[0])] = 1; });
+    var out = [], ytd = {}; oyakoBlocks(wy).forEach(function (b) { ytd[b.name] = b; });
+    oyakoBlocks(ws).forEach(function (b) {
+      if (!b.live || activeCount(b, active) < 2) return;
+      var to = oyakoName(b.name, b.members, function (code) { return !!active.get(code); });
+      if (to === b.name || stores[to]) return; // 本物の店と同じ名前にはしない（店の行と取り違える）
+      b.rows.forEach(function (r) { ws.put(r, COL.C, to); });
+      if (ytd[b.name]) ytd[b.name].rows.forEach(function (r) { wy.put(r, COL.C, to); });
+      out.push({ from: b.name, to: to });
+    });
+    return out;
   }
 
   // ── 割り振り・売上総利益・率 ──
@@ -586,6 +742,8 @@
     });
     var closed = new Set(hardClosed); autoClosed.forEach(function (c) { closed.add(c); });
     zeroOutClosed(ws, idx, closed);
+    var vis = showStores(ws, bakeryHidden(target));
+    var oyS = showOyakoSingle(ws, vis.active);
     var cover = coverage(idx.rows, salesMap, persMap, laborMap, sales.codeToName, closed);
     ms.single = Date.now() - t0;
 
@@ -623,6 +781,16 @@
     grossPolicy(wy, iy, cum.totals);
     derived(wy, iy.block);
     zeroOutClosed(wy, iy, hardClosed);
+    var visY = showStores(wy, bakeryHidden(target));
+    var oyY = showOyakoYtd(wy, oyS.on, visY.active, target, isApril);
+    var renamed = isApril ? renameOyako(ws, wy, vis.active) : [];
+    var mon = parseSheet(target).m + '月';
+    if (vis.hidden.length) notes.push('単月に出さない店（' + mon + 'のデータなし）: ' + vis.hidden.join('・'));
+    if (visY.hidden.length) notes.push('累計にも出さない店（4月からデータなし）: ' + visY.hidden.join('・'));
+    if (oyS.off.length) notes.push('単月に出さない親子店舗（データのある店が2店そろわない）: ' + oyS.off.join('・'));
+    if (oyY.frozen.length) notes.push('累計を前の月末の数字で止めた親子店舗（表の上に注記）: ' + oyY.frozen.join('・'));
+    if (oyY.cleared.length) notes.push('前の年度で止めた親子店舗を外しました: ' + oyY.cleared.join('・'));
+    renamed.forEach(function (x) { notes.push('親子店舗の名前を直しました（年度の初め）: ' + x.from + ' → ' + x.to); });
     ms.ytd = Date.now() - t0;
 
     // ── 式の答え・開くシート・タブの色・保存 ──
@@ -641,6 +809,7 @@
       skipped: { personnel: pers.skipped, labor: lab.skipped, cost: cost.skipped },
       notes: notes,
       counts: { sales: salesMap.size, personnel: persMap.size, labor: laborMap.size, cost: costMap.size, rows: idx.rows.size, bakeryHidden: hidden + hiddenY, dissolvedBlanked: blanked + blankedY, areaFormulaFixed: fixedL, formulas: c1.formulas + c2.formulas, formulaErrors: c1.errors + c2.errors },
+      shown: { hiddenSingle: vis.hidden, hiddenYtd: visY.hidden, oyakoOffSingle: oyS.off, oyakoOffYtd: oyY.off, oyakoFrozen: oyY.frozen, oyakoCleared: oyY.cleared, renamed: renamed },
       ms: ms
     };
   }
@@ -653,6 +822,6 @@
     return { sheet: month, ytdSheet: ytd, views: viewsOf(wb, ytd ? [month, ytd] : [month]) };
   }
 
-  var api = { buildMonth: buildMonth, viewBook: viewBook, _internal: { buildSales: buildSales, buildPersonnel: buildPersonnel, buildLabor: buildLabor, buildCost: buildCost, distribute: distribute, reiwa: reiwa, prevSheet: prevSheet } };
+  var api = { buildMonth: buildMonth, viewBook: viewBook, _internal: { buildSales: buildSales, buildPersonnel: buildPersonnel, buildLabor: buildLabor, buildCost: buildCost, distribute: distribute, reiwa: reiwa, prevSheet: prevSheet, tidyPast: tidyPast, oyakoName: oyakoName, SheetIO: SheetIO, showStores: showStores, showOyakoSingle: showOyakoSingle, oyakoBlocks: oyakoBlocks } };
   if (isNode) module.exports = api; else root.BumonTransfer = api;
 })(typeof window !== 'undefined' ? window : globalThis);

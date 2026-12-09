@@ -609,7 +609,8 @@ header.top .month .mb { font-size: 12px; opacity: .9; }
 .tbl.xlwrap { max-height: calc(100vh - var(--bar) - 96px); min-height: 240px; overflow: auto; }
 .xlpane.off { content-visibility: hidden; }   /* 見ていないタブの表は、描いたまま隠す（戻すときに並べ直さない） */
 table.xl td.st { position: sticky; z-index: 3; }
-table.xl td.st.fz { z-index: 4; }
+table.xl td.st.ov { z-index: 4; }   /* 貼り付く行で右へはみ出す字（表の上の注記）を、隣の白い地より前に */
+table.xl td.st.fz { z-index: 5; }
 /* 足りない間の 2 は細い帯だけ */
 #colOut.wait .outtop, #colOut.wait #outNotes { display: none; }
 /* 管理 */
