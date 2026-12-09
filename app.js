@@ -1,4 +1,4 @@
-// 部門損益転記の画面（0.1.0）: 画面は「作る」と「管理（PO だけ）」の2つ。
+// 部門損益転記の画面（0.1.1）: 画面は「作る」と「管理（PO だけ）」の2つ。
 //   作る＝上に「1 元データを入れる」（受け口の横に ②③④⑤ と土台の札・止まる理由・閉店の確かめ）・その下に「2 確かめてダウンロード」（Excel と同じ見た目の表・単月と累計のタブ）。
 //   元データ4本がそろうと、ブラウザの中で、窓口（GAS）に置いた前の月の本を土台に検討表を作る（元データのファイルは外へ出さない）。
 //   ダウンロードは手元の本をすぐ渡し、同じ本を窓口に控える（次の月の土台）。同じ土台・同じ元データ・同じ答えなら、何回押しても控えは1つ。
@@ -11,7 +11,7 @@
   var C = window.APP_CONFIG || {};
   var I = window.BumonInputs, T = window.BumonTransfer, V = window.BumonView, L = window.BumonLogin, BK = window.BumonBook;
   var MB = window.Mitsubachi || null; // ミツバチの部品（_共通\ミツバチ の写し）。読めない端末では字だけで待つ
-  var APP_BUILD = 'bumon-web-0.1.0'; // 画面の版（ver.js と同じ字。公開のたびに上げる）
+  var APP_BUILD = 'bumon-web-0.1.1'; // 画面の版（ver.js と同じ字。公開のたびに上げる）
   var SESSION_KEY = 'bumon-transfer-session-v1';
   var KINDS = ['sales', 'cost', 'personnel', 'labor'];
   var KIND_SHORT = { sales: '②売上', cost: '③部門別集計表', personnel: '④人件費', labor: '⑤労働時間' };
@@ -137,6 +137,12 @@
   }
   function loadGis() { return new Promise(function (ok, ng) { if (window.google && google.accounts && google.accounts.oauth2) return ok(); var s = document.createElement('script'); s.src = 'https://accounts.google.com/gsi/client'; s.async = true; s.onload = function () { ok(); }; s.onerror = function () { ng(new Error('Google のログインの部品を読めませんでした。通信を確かめてください。')); }; document.head.appendChild(s); }); }
   function afterLogin(principal, ws) {
+    // 窓口の返事がこの画面の版と合わないとき（例 0.1.0 の窓口が店名のそろえ方の表を返さない）は、半分開いた画面にしない。
+    // ログインの箱に止まる理由を出す（札は捨てない＝窓口が直れば、読み直すだけで入れる）
+    if (ws) {
+      try { setWorkspace(ws); }
+      catch (e) { state.ws = null; return showLogin('窓口の返事が、この画面の版と合いません（' + String(e.message).replace(/。$/, '') + '）。管理者に知らせてください。'); }
+    }
     state.principal = principal;
     $('loginBox').hidden = true;
     $('who').textContent = principal.email + '（' + principal.roleLabel + '）';
@@ -145,7 +151,6 @@
     document.querySelectorAll('.po-only').forEach(function (n) { n.hidden = !isPO(); });
     ADMIN_SECS.forEach(function (id) { $(id).hidden = !isPO(); });
     if (!isPO() && state.screen === 'admin') showScreen('make');
-    if (ws) setWorkspace(ws);
     renderAll();
     if (state.ws && state.ws.latest) baseOf(state.ws.latest).catch(function () { /* 先に受け取っておくだけ。失敗は作るときに出す */ });
     prefetchGuide();
@@ -619,6 +624,11 @@
         var armed = revertArm === b.month + '#' + b.ver;
         acts.appendChild(el('button', { type: 'button', class: 'btn sm' + (armed ? ' del' : ''), text: armed ? '戻す（版 ' + b.ver + ' → 版 ' + prev.ver + '）' : '前の版に戻す', on: { click: function () { if (!armed) { revertArm = b.month + '#' + b.ver; renderBooks(); return; } revertArm = ''; revert(b, this); } } }));
       }
+      // いちばん新しい月だけ下げられる（間違えて入れた月・試しで作った月を外す。間の月を抜くと鎖が切れるので、窓口も新しい月だけ受ける）。2回押しで下げる
+      if (b.state === '使う' && b.month === state.ws.latest) {
+        var wdArmed = revertArm === 'wd:' + b.month + '#' + b.ver;
+        acts.appendChild(el('button', { type: 'button', class: 'btn sm' + (wdArmed ? ' del' : ''), text: wdArmed ? '下げる（' + mLabel(b.month) + '・版 ' + b.ver + '）' : 'この月を下げる', on: { click: function () { if (!wdArmed) { revertArm = 'wd:' + b.month + '#' + b.ver; renderBooks(); return; } revertArm = ''; withdraw(b, this); } } }));
+      }
       tb.appendChild(el('tr', { class: b.state === '使う' ? 'use' : '' },
         el('td', { text: mLong(b.month) }), el('td', { class: 'num', text: String(b.ver) }),
         el('td', null, tag(b.state === '使う' ? 'ok' : 'gray', b.state)), el('td', { text: b.why || '' }),
@@ -635,6 +645,20 @@
     btn.disabled = true;
     try { var d = await callGAS('revertBook', { month: b.month, ver: b.ver }, rid()); $('booksMsg').textContent = mLong(b.month) + 'を版 ' + d.ver + ' に戻しました。'; await reloadWorkspace(); }
     catch (e) { $('booksMsg').textContent = e.message; if (e.code === 'CONFLICT') reloadWorkspace().catch(function () {}); }
+    finally { btn.disabled = false; }
+  }
+  async function withdraw(b, btn) {
+    btn.disabled = true; var h = waitIn($('booksMsg'), mLong(b.month) + 'の本を下げています…', true);
+    try {
+      var d = await callGAS('withdrawBook', { month: b.month, ver: b.ver }, rid());
+      h.end();
+      // 窓口の返事で先に表を直して見せる（読み直しは裏で。待たせない）
+      state.ws.books.forEach(function (x) { if (x.month === b.month && x.ver === b.ver) x.state = '戻した'; });
+      var now = state.ws.latest = typeof d.latest === 'string' ? d.latest : '';
+      renderAll();
+      reloadWorkspace().catch(function () { /* 表は窓口の返事で直してある。次に開くとき読み直す */ });
+      $('booksMsg').textContent = mLong(b.month) + 'の本を下げました。' + (now ? 'いちばん新しい月は' + mLong(now) + 'です（次に作れるのは' + mLabel(nextMonth(now)) + 'まで）。' : '窓口に「使う」本がありません。「直した本を入れる」で土台を入れてください。');
+    } catch (e) { h.end(); $('booksMsg').textContent = e.message; if (e.code === 'CONFLICT') reloadWorkspace().catch(function () {}); }
     finally { btn.disabled = false; }
   }
   // 直した本を入れる: 本の中のいちばん新しい月のシートで月を決め、確かめてから入れる
@@ -655,7 +679,7 @@
     var later = state.ws.books.filter(function (b) { return b.state === '使う' && mVal(b.month) > mVal(month); }).map(function (b) { return mLabel(b.month); });
     var p = el('div', { class: 'fixcheck' },
       el('p', null, el('strong', { text: f.name }), '（' + fmtSize(f.size) + '）を、' + mLong(month) + 'の本として入れます。' + (cur ? 'いまの版 ' + cur.ver + ' は「前の版」として残ります。' : '')),
-      later.length ? el('p', { class: 'why', text: '後ろの月（' + later.join('・') + '）は、前の土台で作った本です。入れたあと作り直します。' }) : null,
+      later.length ? el('p', { class: 'why', text: '後ろの月（' + later.join('・') + '）は、前の土台で作った本のまま残ります。作り直すときは、入れたあと、新しい月から順に「この月を下げる」で外してから作ります。' }) : null,
       el('div', { class: 'tools' },
         el('button', { type: 'button', class: 'btn main', text: '入れる', on: { click: function () { sendFixed(month, bytes, f.name, this); } } }),
         el('button', { type: 'button', class: 'btn', text: 'やめる', on: { click: function () { clear(box); } } })));
@@ -666,7 +690,7 @@
     try {
       var d = await callGAS('replaceBook', { month: month, b64: bytesToB64(bytes), name: name }, rid());
       clear(box);
-      $('booksMsg').textContent = d.same ? '同じ中身でした（' + mLabel(month) + 'の本は版 ' + d.ver + ' のまま）。' : mLong(month) + 'の本を版 ' + d.ver + ' にしました。' + (d.later && d.later.length ? '後ろの月（' + d.later.map(mLabel).join('・') + '）を作り直してください。' : '');
+      $('booksMsg').textContent = d.same ? '同じ中身でした（' + mLabel(month) + 'の本は版 ' + d.ver + ' のまま）。' : mLong(month) + 'の本を版 ' + d.ver + ' にしました。' + (d.later && d.later.length ? '後ろの月（' + d.later.map(mLabel).join('・') + '）は前の土台のままです。作り直すときは、新しい月から順に「この月を下げる」で外してください。' : '');
       await reloadWorkspace();
     } catch (e) { $('booksMsg').textContent = e.message; btn.disabled = false; }
     finally { h.end(); }
