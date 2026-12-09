@@ -54,6 +54,12 @@
     return keys.map(function (k) { return [k, self.map.get(k).s]; });
   };
 
+  /** 決まっていない部門の名前で止めるときの文（②④⑤で同じ形）。黙って落とす・他共通へ入れると、部門の数が違って出るため */
+  function unknownLines(file, unknown, amountText, what) {
+    var lines = Array.from(unknown.keys()).sort().map(function (c) { var u = unknown.get(c); return '  ・「' + c + '」' + u.n + '行・' + amountText(u); });
+    return file + ' に、どの部門へ入れるか決まっていない名前があります:\n' + lines.join('\n') + '\nこのまま作ると、この分の' + what + 'が正しい部門に入らないため止めました。開発側へ連絡してください。';
+  }
+
   // ── ② 売上 ──
   function buildSales(sales) {
     // どの部門にも入らない分類に金額があれば止める（黙って落とすと他共通・合計が少なく出る）
@@ -63,12 +69,7 @@
       if (Math.abs(r.sales) + Math.abs(r.gp) + Math.abs(r.waste) + Math.abs(r.discount) <= 0) return;
       var u = unknown.get(r.cat2) || { n: 0, sales: 0 }; u.n++; u.sales += r.sales; unknown.set(r.cat2, u);
     });
-    if (unknown.size) {
-      var lines = Array.from(unknown.keys()).sort().map(function (c) {
-        var u = unknown.get(c); return '  ・「' + c + '」' + u.n + '行・売上 ' + N.pyRound(u.sales / 1000, 0).toLocaleString('ja-JP') + '千円';
-      });
-      throw fail('売上データ(②) ' + sales.name + ' に、どの部門へ入れるか決まっていない分類があります:\n' + lines.join('\n') + '\nこのまま作ると、この分の売上が検討表に入らないため止めました。開発側へ連絡してください。');
-    }
+    if (unknown.size) throw fail(unknownLines('売上データ(②) ' + sales.name, unknown, function (u) { return '売上 ' + N.pyRound(u.sales / 1000, 0).toLocaleString('ja-JP') + '千円'; }, '売上'));
     var g = new GroupSum(['sales', 'gp', 'waste', 'discount']);
     sales.rows.forEach(function (r) { if (r.code !== null && r.dept !== '') g.add(key(r.code, r.dept), r); });
     var map = new Map();
@@ -92,16 +93,18 @@
   // ── ④ 人件費 ──
   function buildPersonnel(personnel, nameToCode) {
     var resolver = new N.StoreResolver(nameToCode);
-    var map = new Map(); var skipped = [];
+    var map = new Map(); var skipped = []; var unknown = new Map();
     personnel.stores.forEach(function (st) {
       var code = resolver.resolve(st.name);
       if (!code) { if (st.name !== null && st.name !== '' && skipped.indexOf(String(st.name)) < 0) skipped.push(String(st.name)); return; } // 検討表に無い店（卸・本部・食材センターなど）
+      (st.unknown || []).forEach(function (u) { var x = unknown.get(u.dept) || { n: 0, amount: 0 }; x.n++; x.amount += u.amount; unknown.set(u.dept, x); });
       var explicit = 0; EXPLICIT_DEPTS.forEach(function (d) { explicit += st.dept.has(d) ? st.dept.get(d) : 0; });
       var totalExcl = (st.total2 !== null ? st.total2 : explicit + st.bunrui2) - st.bunrui2;
       var other = totalExcl - explicit;
       st.dept.forEach(function (v, d) { var k = key(code, d); map.set(k, (map.has(k) ? map.get(k) : 0) + v / 1000); });
       if (Math.abs(other) > 1e-6) { var k2 = key(code, '他共通'); map.set(k2, (map.has(k2) ? map.get(k2) : 0) + other / 1000); }
     });
+    if (unknown.size) throw fail(unknownLines('人件費(④) ' + personnel.name, unknown, function (x) { return N.pyRound(x.amount / 1000, 0).toLocaleString('ja-JP') + '千円'; }, '人件費'));
     return { map: map, skipped: skipped };
   }
 
@@ -110,12 +113,17 @@
     var resolver = new N.StoreResolver(nameToCode);
     var map = new Map(); var skipped = new Set();
     if (resolver.empty()) return { map: map, skipped: [] };
-    var g = new GroupSum(['emp', 'ot', 'part']);
+    var g = new GroupSum(['emp', 'ot', 'part']); var unknown = new Map();
     labor.rows.forEach(function (r) {
       var code = resolver.resolve(r.store);
       if (!code) { skipped.add(r.store); return; } // 検討表の外の店（別事業部・本部など）
+      if (!r.dept) { // 決まっていない部門の名前（黙って落とさない）
+        var h = r.emp + r.ot + r.part; if (h === 0) return;
+        var x = unknown.get(r.deptName) || { n: 0, hours: 0 }; x.n++; x.hours += h; unknown.set(r.deptName, x); return;
+      }
       g.add(key(code, r.dept), r);
     });
+    if (unknown.size) throw fail(unknownLines('労働時間(⑤) ' + labor.name, unknown, function (x) { return N.pyRound(x.hours, 1).toLocaleString('ja-JP') + '時間'; }, '時間'));
     g.sorted().forEach(function (e) { map.set(e[0], { emp: e[1].emp, ot: e[1].ot, part: e[1].part }); });
     return { map: map, skipped: Array.from(skipped) };
   }
@@ -280,6 +288,23 @@
     idx.rows.forEach(function (r, k) { if (codes.has(unkey(k)[0])) list.push(r); });
     idx.totals.forEach(function (r, code) { if (codes.has(code)) list.push(r); });
     clearCells(ws, list, DATA_COLS);
+  }
+  /** 単月の面積の配分（Z）: 閉店の店は空ける（一般管理費B の割り振りから外す。管理課が本で手で空けている所・今の exe は空けない・2026-12-09 PO）。
+   *  閉店でない店で単月の Z が空なら、累計の同じ行の Z に戻す（前の月に閉店で空けた店が、続けるに戻ったとき）。累計の Z は変えない */
+  function areaForSingle(ws, idx, wy, iy, closed) {
+    var cleared = new Set(), restored = new Set();
+    function one(r, ry, code) {
+      if (ws.isF(r, COL.Z)) return;
+      var z = N.toFloat(ws.py(r, COL.Z));
+      if (closed.has(code)) { if (z !== 0 && isFinite(z)) { ws.put(r, COL.Z, null); cleared.add(code); } return; }
+      if (z !== 0 && isFinite(z)) return;
+      if (!ry || wy.isF(ry, COL.Z)) return;
+      var zy = N.toFloat(wy.py(ry, COL.Z));
+      if (zy !== 0 && isFinite(zy)) { ws.put(r, COL.Z, zy); restored.add(code); }
+    }
+    idx.rows.forEach(function (r, k) { one(r, iy.rows.get(k), unkey(k)[0]); });
+    idx.totals.forEach(function (r, code) { one(r, iy.totals.get(code), code); });
+    return { cleared: Array.from(cleared), restored: Array.from(restored) };
   }
 
   // ── 表に出す店（2026-12-09 PO）: データの無い店は行を隠す（消さない＝式と合計が崩れず、データが戻れば出す） ──
@@ -781,6 +806,8 @@
     grossPolicy(wy, iy, cum.totals);
     derived(wy, iy.block);
     zeroOutClosed(wy, iy, hardClosed);
+    var area = areaForSingle(ws, idx, wy, iy, closed);
+    if (area.restored.length) notes.push('面積の配分（Z）を累計の値に戻した店（閉店でなくなった）: ' + area.restored.map(function (c) { return tmplName.get(c) || c; }).join('・'));
     var visY = showStores(wy, bakeryHidden(target));
     var oyY = showOyakoYtd(wy, oyS.on, visY.active, target, isApril);
     var renamed = isApril ? renameOyako(ws, wy, vis.active) : [];

@@ -16,7 +16,9 @@
   // ── ② 売上 ──────────────────────────────────────────────
   var OTHER_COMMON_CAT3 = ['その他(内税)', 'その他(外税)', 'たばこ', '非課税', '駅弁', 'テナント', '焼肉店', 'その他3'];
   var OTHER_CAT2 = ['その他1', 'その他2', 'SM外'];
-  var SALES_MAIN_CAT2 = { '農産': '農産', '畜産': '畜産', '水産': '水産', '惣菜': '惣菜', '日配': '日配', '日雑': 'グロ', '菓子': 'グロ', '一食': 'グロ' };
+  /** 部門の名前 → 検討表の部門。旧分類と新分類（2026-09-08 の POS 切替から: 青果・精肉・一般食品）の両方を受ける。②④⑤で同じ表を使う */
+  var DEPT_NAME = { '農産': '農産', '青果': '農産', '畜産': '畜産', '精肉': '畜産', '水産': '水産', '惣菜': '惣菜', '日配': '日配', '一食': 'グロ', '一般食品': 'グロ' };
+  var SALES_MAIN_CAT2 = Object.assign({ '日雑': 'グロ', '菓子': 'グロ' }, DEPT_NAME);
   /** 分類の名前（_cat_norm）: pandas の空は 'nan' */
   function cat(v) { return N.pyStr(v, 'nan').replace(/^\s+|\s+$/g, '').normalize('NFKC').replace(/　/g, '').replace(/ /g, ''); }
   function salesDept(cat2, cat3) {
@@ -70,7 +72,8 @@
   }
 
   // ── ④ 人件費（期間集計表〈多元〉・2026.4 給与〜） ─────────────────────
-  var PERIOD_DEPT = { '青果': '農産', '精肉': '畜産', '水産': '水産', '惣菜': '惣菜', '日配': '日配', '一食': 'グロ' };
+  var PERIOD_DEPT = DEPT_NAME;
+  var PERIOD_OTHER = ['レジ', '管理', '共通']; // 他共通へ入る名前（店の計 − 6部門）
   function isPersonnel(grid) {
     var a1 = nk(grid.value(1, 1)), a2 = nk(grid.value(2, 1));
     return a1.indexOf('期間集計表') >= 0 && (a2.indexOf('所属') >= 0 || a2.indexOf('部門') >= 0 || a2 === '');
@@ -95,7 +98,7 @@
     var stores = []; var cur = null;
     for (var c = 3; c <= grid.maxCol; c += 2) {
       var code = grid.value(7, c);
-      if (code !== null && code !== '') { cur = { name: grid.value(6, c), dept: new Map(), total2: null, bunrui2: 0 }; stores.push(cur); }
+      if (code !== null && code !== '') { cur = { name: grid.value(6, c), dept: new Map(), total2: null, bunrui2: 0, unknown: [] }; stores.push(cur); }
       if (!cur) continue;
       var d = nk(grid.value(8, c));
       if (!d) continue;
@@ -103,6 +106,7 @@
       if (/計$/.test(d)) cur.total2 = two;
       else if (d === '分類なし') cur.bunrui2 += two;
       else if (PERIOD_DEPT[d]) cur.dept.set(PERIOD_DEPT[d], (cur.dept.get(PERIOD_DEPT[d]) || 0) + two);
+      else if (PERIOD_OTHER.indexOf(d) < 0 && two !== 0) cur.unknown.push({ dept: d, amount: two }); // 決まっていない名前（黙って他共通へ入れない）
     }
     return { kind: 'personnel', month: month, stores: stores };
   }
@@ -115,12 +119,13 @@
   }
   function laborDept(v) {
     var t = nk(v);
+    if (DEPT_NAME[t]) return DEPT_NAME[t];
     if (t.indexOf('農産') >= 0 || t.indexOf('青果') >= 0) return '農産';
-    if (t.indexOf('畜産') >= 0) return '畜産';
+    if (t.indexOf('畜産') >= 0 || t.indexOf('精肉') >= 0) return '畜産';
     if (t.indexOf('水産') >= 0) return '水産';
     if (t.indexOf('惣菜') >= 0) return '惣菜';
     if (t.indexOf('日配') >= 0) return '日配';
-    if (t.indexOf('グロサリー') >= 0 || t.indexOf('グロ') >= 0 || t.indexOf('一食') >= 0) return 'グロ';
+    if (t.indexOf('グロサリー') >= 0 || t.indexOf('グロ') >= 0 || t.indexOf('一食') >= 0 || t.indexOf('一般食品') >= 0) return 'グロ';
     if (t.indexOf('ベーカリ') >= 0) return 'ベーカリー';
     if (t.indexOf('共通') >= 0 || t.indexOf('レジ') >= 0 || t.indexOf('管理') >= 0) return '他共通';
     return '';
@@ -156,10 +161,10 @@
       if (k < 0) continue; // 本社の部署（店でない）
       var store = bs.slice(0, k).trim(), deptName = bs.slice(k + 1).trim();
       if (!store || !deptName) continue;
-      var dept = laborDept(deptName); if (!dept) continue;
+      var dept = laborDept(deptName); // 決まっていない名前は '' のまま渡す（検討表の店なら、作るときに止める）
       var cls = laborClass(grid.value(r, 3), grid.value(r, 4)); if (!cls) continue;
       var R = hours(grid.value(r, 18)), S = hours(grid.value(r, 19)), T = hours(grid.value(r, 20)), Z = hours(grid.value(r, 26));
-      rows.push(cls === '社員' ? { r: r, store: store, dept: dept, emp: Math.max(R - S - T - Z, 0), ot: S + T + Z, part: 0 } : { r: r, store: store, dept: dept, emp: 0, ot: 0, part: R });
+      rows.push(cls === '社員' ? { r: r, store: store, dept: dept, deptName: deptName, emp: Math.max(R - S - T - Z, 0), ot: S + T + Z, part: 0 } : { r: r, store: store, dept: dept, deptName: deptName, emp: 0, ot: 0, part: R });
     }
     return { kind: 'labor', month: monthKey(Number(mm[1]), Number(mm[2])), rows: rows };
   }
@@ -263,6 +268,6 @@
     return { files: files, byKind: byKind, month: keys.length === 1 ? keys[0] : null, missing: missing, problems: problems };
   }
 
-  var api = { readFile: readFile, readAll: readAll, combine: combine, parseCsv: parseCsv, KIND_LABEL: KIND_LABEL };
+  var api = { readFile: readFile, readAll: readAll, combine: combine, parseCsv: parseCsv, KIND_LABEL: KIND_LABEL, _internal: { salesDept: salesDept, laborDept: laborDept, PERIOD_DEPT: PERIOD_DEPT, PERIOD_OTHER: PERIOD_OTHER } };
   if (isNode) module.exports = api; else root.BumonInputs = api;
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -1,1 +1,1 @@
-window.__bumonVer&&window.__bumonVer("bumon-web-0.1.4");
+window.__bumonVer&&window.__bumonVer("bumon-web-0.1.5");
