@@ -1,9 +1,10 @@
-// 部門損益転記の画面（0.1.2）: 画面は「作る」と「管理（PO だけ）」の2つ。
+// 部門損益転記の画面（0.1.3）: 画面は「作る」と「管理（PO だけ）」の2つ。
 //   作る＝上に「1 元データを入れる」（受け口の横に ②③④⑤ と土台の札・止まる理由・閉店の確かめ）・その下に「2 確かめてダウンロード」（Excel と同じ見た目の表・単月と累計のタブ）。
+//   元データを入れる前の 2 は、窓口のいちばん新しい本（例 8月）をそのまま見せて落とせる（控えない）。
 //   元データ4本がそろうと、ブラウザの中で、窓口（GAS）に置いた前の月の本を土台に検討表を作る（元データのファイルは外へ出さない）。
 //   ダウンロードは手元の本をすぐ渡し、同じ本を窓口に控える（次の月の土台）。同じ土台・同じ元データ・同じ答えなら、何回押しても控えは1つ。
 //   いますることは黄色の印で1か所に（受け口 → 足りない札 → 閉店の確かめ → ダウンロード）。印が替わったときだけ光る。
-//   管理＝月の本（版・直した本の入れ替え・前の版に戻す）・閉店の答え・費用の枠の表・記録。どれも窓口が毎回 PO かを確かめる（画面で隠すのは見た目だけ）。
+//   管理＝月の本（版・直した本の入れ替え・前の版に戻す・いちばん新しい月を下げる）・閉店の答え・費用の枠の表・記録。どれも窓口が毎回 PO かを確かめる（画面で隠すのは見た目だけ）。
 //   信頼境界: 入れたファイル・窓口の返事は、どれも確かめる前の値。画面に出す字は textContent だけで出す（HTML として使わない）。
 //   利用ガイドの本文（窓口が返す HTML）は、決まったタグと属性だけを残してから出す（sanitizeGuide）。
 (function () {
@@ -11,7 +12,7 @@
   var C = window.APP_CONFIG || {};
   var I = window.BumonInputs, T = window.BumonTransfer, V = window.BumonView, L = window.BumonLogin, BK = window.BumonBook;
   var MB = window.Mitsubachi || null; // ミツバチの部品（_共通\ミツバチ の写し）。読めない端末では字だけで待つ
-  var APP_BUILD = 'bumon-web-0.1.2'; // 画面の版（ver.js と同じ字。公開のたびに上げる）
+  var APP_BUILD = 'bumon-web-0.1.3'; // 画面の版（ver.js と同じ字。公開のたびに上げる）
   var SESSION_KEY = 'bumon-transfer-session-v1';
   var KINDS = ['sales', 'cost', 'personnel', 'labor'];
   var KIND_SHORT = { sales: '②売上', cost: '③部門別集計表', personnel: '④人件費', labor: '⑤労働時間' };
@@ -215,6 +216,19 @@
     }
     return bases.get(k);
   }
+  /** 元データを入れる前（作った本が無いとき）に 2 で見せる本＝窓口のいちばん新しい本。中身は窓口の本のまま（作り直さない・控えない） */
+  var latestBook = null; // { key, month, ver, loading, err, bytes, views, models }
+  function latestShown() {
+    if (state.result || state.building || !state.principal || !state.ws || !state.ws.latest) return null;
+    var m = state.ws.latest, cur = currentBook(m); if (!cur) return null;
+    var key = 'latest#' + m + '#' + cur.ver;
+    if (latestBook && latestBook.key === key) return latestBook;
+    var lb = latestBook = { key: key, month: m, ver: cur.ver, loading: true, err: null, bytes: null, views: null, models: {} };
+    baseOf(m).then(function (b) { return T.viewBook(b.bytes, m).then(function (v) { lb.bytes = b.bytes; lb.views = v.views; }); })
+      .catch(function (e) { lb.err = e; })
+      .then(function () { lb.loading = false; if (latestBook === lb) renderOut(); });
+    return lb;
+  }
 
   // ---------- 入れる ----------
   $('pick').addEventListener('click', function (e) { e.stopPropagation(); $('file').click(); });
@@ -335,6 +349,8 @@
   // ---------- ダウンロードと、窓口に控える ----------
   $('dlBtn').addEventListener('click', onDownload);
   function onDownload() {
+    var lb = latestShown();
+    if (lb) { if (lb.bytes) download(lb.bytes, fileNameOf(lb.month)); return; } // 窓口の本をそのまま渡す（もう窓口にあるので控えない）
     var r = state.result; if (!r || r.closing.unconfirmed.length || state.building) return;
     var t0 = performance.now();
     download(r.bytes, fileNameOf(state.month));
@@ -468,17 +484,20 @@
   }
   /** 2: ダウンロードと控えた結果・知らせ・表 */
   function renderOut() {
-    var r = state.result, col = $('colOut');
-    var showing = !!(r || state.building);
+    var r = state.result, lb = latestShown(), col = $('colOut');
+    var showing = !!(r || state.building || lb);
     col.classList.toggle('wait', !showing);
-    $('outTop').hidden = !r;
+    $('outTop').hidden = !(r || lb);
     var btn = $('dlBtn');
-    btn.disabled = !r || state.building || r.closing.unconfirmed.length > 0;
-    btn.textContent = r ? 'ダウンロード（' + fileNameOf(state.month) + '）' : 'ダウンロード';
-    btn.title = r && r.closing.unconfirmed.length ? '先に、閉店の確かめに答えてください' : '';
+    if (lb) { btn.disabled = !lb.bytes; btn.textContent = 'ダウンロード（' + fileNameOf(lb.month) + '）'; btn.title = ''; }
+    else {
+      btn.disabled = !r || state.building || r.closing.unconfirmed.length > 0;
+      btn.textContent = r ? 'ダウンロード（' + fileNameOf(state.month) + '）' : 'ダウンロード';
+      btn.title = r && r.closing.unconfirmed.length ? '先に、閉店の確かめに答えてください' : '';
+    }
     renderSaveMsg();
-    renderNotes();
-    renderViewer();
+    renderNotes(lb);
+    renderViewer(lb);
   }
   var saveH = null;
   function renderSaveMsg() {
@@ -497,8 +516,13 @@
     }
   }
   /** できた1行と知らせ（直した店番・拾わなかった店・式の答えが出ないセル）。知らせは「開いて見る」にたたむ */
-  function renderNotes() {
+  function renderNotes(lb) {
     var box = $('outNotes'); clear(box);
+    if (lb) {
+      if (lb.err) { box.appendChild(el('p', { class: 'sum' }, el('span', { class: 'ng', text: '✕ ' }), lb.err.message + ' ', el('button', { type: 'button', class: 'btn sm', text: 'もう一度', on: { click: function () { latestBook = null; renderOut(); } } }))); return; }
+      box.appendChild(el('p', { class: 'sum' }, '窓口のいちばん新しい本です（' + mLabel(lb.month) + '・版 ' + lb.ver + '）。' + mLabel(nextMonth(lb.month)) + 'の元データ4本を入れると、' + mLabel(nextMonth(lb.month)) + 'の検討表に替わります。'));
+      return;
+    }
     var r = state.result; if (!r || state.building) return;
     box.appendChild(el('p', { class: 'sum' }, el('span', { class: 'ok', text: '✓ ' }), mLong(state.month) + 'の検討表ができました（' + r.sheet + '・' + r.ytdSheet + 'の2枚・式の答え入り）。'));
     var items = [];
@@ -519,16 +543,19 @@
   // ---------- Excel と同じ見た目の表（単月・累計のタブ・枠の中で見出しの行と左の列が貼り付く） ----------
   var xlStyle = null, shownKey = '', buildH = null;
   function endBuildWait() { if (buildH) { buildH.end(); buildH = null; } $('xlWrap').classList.remove('waiting'); }
-  function renderViewer() {
+  function renderViewer(lb) {
     var r = state.result, wrap = $('xlWrap'), bar = $('xlBar');
     var left = wrap.scrollLeft, top = wrap.scrollTop;
-    if (!r || state.building) {
+    // 見せる本: 作った本か、元データを入れる前は窓口のいちばん新しい本
+    var src = r && !state.building ? { key: state.key, month: state.month, views: r.views, models: state.models || (state.models = {}) } : lb && lb.views ? { key: lb.key, month: lb.month, views: lb.views, models: lb.models } : null;
+    var loadingLatest = !!(lb && lb.loading);
+    if (!src) {
       bar.hidden = true; $('xlCap').hidden = true; shownKey = '';
-      wrap.hidden = !state.building;
-      if (state.building) {
+      wrap.hidden = !(state.building || loadingLatest);
+      if (state.building || loadingLatest) {
         if (!buildH) {
           endBuildWait(); clear(wrap); wrap.classList.add('waiting');
-          var t = state.base || bases.size ? mLabel(state.month) + 'の検討表を作っています…' : '土台（' + mLabel(prevMonth(state.month)) + 'の本）を受け取っています…';
+          var t = loadingLatest ? mLabel(lb.month) + 'の本を窓口から受け取っています…' : state.base || bases.size ? mLabel(state.month) + 'の検討表を作っています…' : '土台（' + mLabel(prevMonth(state.month)) + 'の本）を受け取っています…';
           if (MB) { var wo = { text: t }, h = MB.wait(wrap, wo); buildH = { end: h.end, text: function (s) { wo.text = s; var c = wrap.querySelector('.mb-cap'); if (c) c.textContent = s; } }; } // カードが出る前（0.3 秒まで）に替えても、出るときに新しい字で出る
           else { var p0 = el('p', { class: 'empty', text: t }); wrap.appendChild(p0); buildH = { end: function () { p0.remove(); }, text: function (s) { p0.textContent = s; } }; }
         }
@@ -536,23 +563,22 @@
       return;
     }
     if (buildH) { endBuildWait(); clear(wrap); }
-    if (!r.views) { clear(wrap); wrap.hidden = false; wrap.appendChild(el('p', { class: 'empty', text: '表の中身がありません（作り直してください）。' })); return; }
-    var i = Math.max(0, Math.min(state.view, r.views.sheets.length - 1));
+    if (!src.views) { clear(wrap); wrap.hidden = false; wrap.appendChild(el('p', { class: 'empty', text: '表の中身がありません（作り直してください）。' })); return; }
+    var i = Math.max(0, Math.min(state.view, src.views.sheets.length - 1));
     var st = $('sheetTabs'); clear(st);
-    r.views.sheets.forEach(function (s, j) { st.appendChild(el('button', { type: 'button', class: 'tb', 'aria-pressed': j === i ? 'true' : 'false', text: j === 0 ? mLabel(state.month) + '（単月）' : mLabel(state.month) + '（累計）', on: { click: function () { state.view = j; renderViewer(); } } })); });
+    src.views.sheets.forEach(function (s, j) { st.appendChild(el('button', { type: 'button', class: 'tb', 'aria-pressed': j === i ? 'true' : 'false', text: mLabel(src.month) + (/累計$/.test(s.name) ? '（累計）' : '（単月）'), on: { click: function () { state.view = j; renderViewer(latestShown()); } } })); });
     bar.hidden = false;
-    var cap = $('xlCap'); clear(cap); cap.appendChild(el('span', { class: 'hlm', text: 'この表で確認' })); cap.appendChild(el('span', { text: 'シート「' + r.views.sheets[i].name + '」・ダウンロードする本と同じ中身' })); cap.hidden = false;
-    var key = state.key + '#' + i;
+    var cap = $('xlCap'); clear(cap); cap.appendChild(el('span', { class: 'hlm', text: 'この表で確認' })); cap.appendChild(el('span', { text: 'シート「' + src.views.sheets[i].name + '」・ダウンロードする本と同じ中身' })); cap.hidden = false;
+    var key = src.key + '#' + i;
     if (key === shownKey && wrap.firstChild) return;
-    var sameBook = shownKey && shownKey.split('#')[0] === state.key;
+    var sameBook = shownKey && shownKey.slice(0, shownKey.lastIndexOf('#')) === src.key;
     shownKey = key;
     var t0 = performance.now();
-    if (!state.models) state.models = {};
-    if (!state.models[i]) state.models[i] = V.sheetModel(r.views, i);
-    var model = state.models[i];
+    if (!src.models[i]) src.models[i] = V.sheetModel(src.views, i);
+    var model = src.models[i];
     if (!xlStyle) { xlStyle = document.createElement('style'); document.head.appendChild(xlStyle); }
     // 一度描いた表は、同じ本の間は隠して取っておく（タブを戻すときは描き直さない・content-visibility で並べ直しも省く）
-    if (domCache.key !== state.key) { domCache = { key: state.key, panes: {}, css: {} }; clear(wrap); }
+    if (domCache.key !== src.key) { domCache = { key: src.key, panes: {}, css: {} }; clear(wrap); }
     var pane = domCache.panes[i], fresh = !pane;
     if (fresh) {
       var tb0 = V.toDom(model, 'xv' + i); // 書式の名前はタブごとに別（両方の表の書式を同時に置ける）
@@ -591,17 +617,32 @@
       var tb = table.tBodies[0], part = document.createDocumentFragment(), added = [];
       for (var k = 0; k < CHUNK_ROWS && frag.firstChild; k++) { added.push(frag.firstChild); part.appendChild(frag.firstChild); }
       tb.appendChild(part);
-      added.forEach(function (tr) { fitNums(tr); });
+      fitNums(added);
       if (frag.firstChild) { setTimeout(step, 0); return; }
       table.__rest = null; table.__feeding = false;
       window.__bumonFull = { key: key, at: performance.now() }; // 速さを測る道具が読む（表の終わりの行まで出た）
     })();
   }
-  /** 列に入りきらない数は、Excel と同じく ### にする（押さえると数が出る） */
-  function fitNums(root) {
-    var tds = root.querySelectorAll('td.n'), over = [];
-    for (var k = 0; k < tds.length; k++) if (tds[k].scrollWidth > tds[k].clientWidth + 1) over.push(tds[k]);
-    over.forEach(function (td) { td.title = td.textContent; td.textContent = new Array(Math.max(2, Math.floor(td.clientWidth / 8))).join('#'); });
+  /** 列に入りきらない字を Excel と同じにする: 「縮小して全体を表示」のセル（店舗名など）は字を小さくして入れる・ほかの数は ### にする（押さえると数が出る） */
+  //   先に全部を測り（読むだけ）、あとでまとめて直す（書く）。読む・書くを交互にすると、そのたびに配置を計算し直して遅くなる
+  var CELL_PAD = 6; // table.xl td の左右の余白（styles.css の padding 0 3px）
+  function fitNums(roots) {
+    roots = Array.isArray(roots) ? roots : [roots];
+    var over = [];
+    roots.forEach(function (root) { var tds = root.querySelectorAll('td.n, td.sh'); for (var k = 0; k < tds.length; k++) { var td = tds[k], sw = td.scrollWidth, cw = td.clientWidth; if (sw > cw + 1) over.push({ td: td, sw: sw, cw: cw }); } });
+    if (!over.length) return;
+    var size = {}; // 書式の名前ごとの字の大きさ（同じ書式は1回だけ読む）
+    over.forEach(function (o) {
+      if (!o.td.classList.contains('sh')) return;
+      var k = o.td.className; if (!(k in size)) size[k] = parseFloat(getComputedStyle(o.td).fontSize) || 11;
+      var room = o.cw - CELL_PAD, need = o.sw - CELL_PAD;
+      o.fs = room > 0 && need > 0 ? Math.max(5, Math.floor(size[k] * room / need * 10) / 10) : 0;
+    });
+    over.forEach(function (o) {
+      o.td.title = o.td.textContent;
+      if (o.td.classList.contains('sh')) { if (o.fs) o.td.style.fontSize = o.fs + 'px'; return; }
+      o.td.textContent = new Array(Math.max(2, Math.floor(o.cw / 8))).join('#');
+    });
   }
   function updateCounts() {
     var n = 0; KINDS.forEach(function (k) { if (state.files.some(function (x) { return x.res && !x.res.error && x.res.kind === k; })) n++; });
@@ -618,8 +659,7 @@
     var list = state.ws.books.filter(function (b) { return b.state === '使う' || (b.state === '前の版' && currentBook(b.month)); }).sort(function (a, b) { return mVal(b.month) - mVal(a.month) || b.ver - a.ver; });
     if (!list.length) { tb.appendChild(el('tr', null, el('td', { colspan: '8', class: 'dim', text: 'まだ本がありません。「直した本を入れる」で最初の土台を入れます。' }))); return; }
     list.forEach(function (b) {
-      var acts = el('div', { class: 'acts' });
-      if (b.hasBody) acts.appendChild(el('button', { type: 'button', class: 'btn sm', text: 'ダウンロード', on: { click: function () { getVersion(b, this); } } }));
+      var acts = el('div', { class: 'acts' }); // 本のダウンロードは「作る」の 2 から（PO 2026-12-09「管理画面でダウンロードできる意味はない」）
       var prev = state.ws.books.filter(function (x) { return x.month === b.month && x.state === '前の版' && x.hasBody; }).sort(function (x, y) { return y.ver - x.ver; })[0];
       if (b.state === '使う' && prev) {
         var armed = revertArm === b.month + '#' + b.ver;
@@ -635,12 +675,6 @@
         el('td', null, tag(b.state === '使う' ? 'ok' : 'gray', b.state)), el('td', { text: b.why || '' }),
         el('td', { text: b.by || '' }), el('td', { text: b.at || '' }), el('td', { class: 'num', text: b.size ? fmtSize(b.size * 0.75) : '—' }), el('td', null, acts)));
     });
-  }
-  async function getVersion(b, btn) {
-    btn.disabled = true; var h = waitIn($('booksMsg'), mLong(b.month) + '・版 ' + b.ver + ' を受け取っています…', true);
-    try { var d = await callGAS('getBookVersion', { month: b.month, ver: b.ver }); download(b64ToBytes(d.b64), '部門損益検討表_' + b.month + '_版' + b.ver + '.xlsx'); }
-    catch (e) { toast(e.message); }
-    finally { h.end(); btn.disabled = false; }
   }
   async function revert(b, btn) {
     btn.disabled = true;

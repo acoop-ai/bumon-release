@@ -95,7 +95,7 @@
       var a = X.attrsOf((/^<xf\b([^>]*)/.exec(xf) || [])[1] || '');
       var al = /<alignment\b([^>]*)\/>/.exec(xf), aa = al ? X.attrsOf(al[1]) : {};
       var nid = styles.numFmtIdOf(i);
-      return { code: styles.numFmts[nid] !== undefined ? styles.numFmts[nid] : (JP_BUILTIN[nid] || styles.codeOf(i)), font: fonts[Number(a.fontId || 0)] || fonts[0] || { sz: 11, color: '#000000' }, fill: fills[Number(a.fillId || 0)] || null, border: borders[Number(a.borderId || 0)] || {}, h: aa.horizontal || 'general', v: aa.vertical || 'bottom', wrap: aa.wrapText === '1' || aa.wrapText === 'true', indent: Number(aa.indent || 0) };
+      return { code: styles.numFmts[nid] !== undefined ? styles.numFmts[nid] : (JP_BUILTIN[nid] || styles.codeOf(i)), font: fonts[Number(a.fontId || 0)] || fonts[0] || { sz: 11, color: '#000000' }, fill: fills[Number(a.fillId || 0)] || null, border: borders[Number(a.borderId || 0)] || {}, h: aa.horizontal || 'general', v: aa.vertical || 'bottom', wrap: aa.wrapText === '1' || aa.wrapText === 'true', shrink: aa.shrinkToFit === '1' || aa.shrinkToFit === 'true', indent: Number(aa.indent || 0) };
     });
     return { xfs: xfs, theme: theme, mdw: mdwOf(fonts[0] || {}) };
   }
@@ -300,8 +300,10 @@
         if ((fz || stk) && !xf.fill) decl += 'background:#FFFFFF;'; // 貼り付く列と行の地は不透明（後ろの字が透けない）
         var cell = { c: c, text: text, cls: cls(decl) };
         if (m) { var cs = 0, rs = 0; cols.forEach(function (cc) { if (cc.c >= c && cc.c <= c2) cs++; }); for (var rr = r; rr <= r2; rr++) if (!(rowInfo[rr] || {}).hidden) rs++; if (cs > 1) cell.cs = cs; if (rs > 1) cell.rs = rs; }
-        // 字が隣の空いたセルへはみ出す（Excel と同じ: 折り返さない字・結合でないセル・はみ出す先が空いている所まで）
-        if (!isNum && text && !xf.wrap && !m && !fz && (h === 'left' || h === 'right')) {
+        // 縮小して全体を表示（Excel と同じ: はみ出さず、セルの幅に入るまで字を小さくする。小さくするのは描いたあと＝画面の fitNums）
+        if (xf.shrink && !xf.wrap && text) cell.sh = true;
+        // 字が隣の空いたセルへはみ出す（Excel と同じ: 折り返さない字・縮小でない・結合でないセル・はみ出す先が空いている所まで）
+        else if (!isNum && text && !xf.wrap && !m && !fz && (h === 'left' || h === 'right')) {
           var w = col.px, step = h === 'left' ? 1 : -1, ci = colIdx[c] + step;
           while (ci >= 0 && ci < cols.length && !hasText(r, cols[ci].c) && !(freezeCols && cols[ci].c >= freezeFrom && cols[ci].c <= freezeCols)) { w += cols[ci].px; ci += step; }
           if (w > col.px) { cell.ov = h === 'left' ? 'l' : 'r'; cell.ovw = w; cell.ovv = xf.v; }
@@ -338,7 +340,7 @@
       tr.style.height = row.px + 'px';
       row.cells.forEach(function (c) {
         var td = doc.createElement('td');
-        td.className = c.cls + (c.fz ? ' fz' : '') + (c.num ? ' n' : '') + (c.ov ? ' ov' : '');
+        td.className = c.cls + (c.fz ? ' fz' : '') + (c.num ? ' n' : '') + (c.ov ? ' ov' : '') + (c.sh ? ' sh' : '');
         if (c.cs) td.colSpan = c.cs;
         if (c.rs) td.rowSpan = c.rs;
         if (c.fz) td.style.left = c.left + 'px';

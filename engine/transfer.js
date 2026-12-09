@@ -645,6 +645,14 @@
     };
   }
 
-  var api = { buildMonth: buildMonth, _internal: { buildSales: buildSales, buildPersonnel: buildPersonnel, buildLabor: buildLabor, buildCost: buildCost, distribute: distribute, reiwa: reiwa, prevSheet: prevSheet } };
+  /** 窓口の本を開いて、画面の表の材料だけ返す（作り直さない。式の答えは本に入っている物をそのまま見せる） */
+  async function viewBook(base, month) {
+    var wb = await B.openWorkbook(base);
+    if (!wb.has(month)) throw fail('本に「' + month + '」シートがありません。');
+    var ytd = wb.has(month + '累計') ? month + '累計' : null;
+    return { sheet: month, ytdSheet: ytd, views: viewsOf(wb, ytd ? [month, ytd] : [month]) };
+  }
+
+  var api = { buildMonth: buildMonth, viewBook: viewBook, _internal: { buildSales: buildSales, buildPersonnel: buildPersonnel, buildLabor: buildLabor, buildCost: buildCost, distribute: distribute, reiwa: reiwa, prevSheet: prevSheet } };
   if (isNode) module.exports = api; else root.BumonTransfer = api;
 })(typeof window !== 'undefined' ? window : globalThis);
