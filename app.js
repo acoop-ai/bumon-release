@@ -1,4 +1,4 @@
-// 部門損益転記の画面（0.1.7）: 画面は「作る」と「管理（PO だけ）」の2つ。
+// 部門損益転記の画面（0.1.8）: 画面は「作る」と「管理（PO だけ）」の2つ。
 //   作る＝上に「1 元データを入れる」（受け口の横に ②③④⑤ と土台の札・止まる理由・閉店の確かめ）・その下に「2 確かめてダウンロード」（Excel と同じ見た目の表・単月と累計のタブ）。
 //   元データを入れる前の 2 は、窓口のいちばん新しい本（例 8月）をそのまま見せて落とせる（控えない）。
 //   元データ4本がそろうと、ブラウザの中で、窓口（GAS）に置いた前の月の本を土台に検討表を作る（元データのファイルは外へ出さない）。
@@ -12,7 +12,7 @@
   var C = window.APP_CONFIG || {};
   var I = window.BumonInputs, T = window.BumonTransfer, V = window.BumonView, L = window.BumonLogin, BK = window.BumonBook;
   var MB = window.Mitsubachi || null; // ミツバチの部品（_共通\ミツバチ の写し）。読めない端末では字だけで待つ
-  var APP_BUILD = 'bumon-web-0.1.7'; // 画面の版（ver.js と同じ字。公開のたびに上げる）
+  var APP_BUILD = 'bumon-web-0.1.8'; // 画面の版（ver.js と同じ字。公開のたびに上げる）
   var SESSION_KEY = 'bumon-transfer-session-v1';
   var KINDS = ['sales', 'cost', 'personnel', 'labor'];
   var KIND_SHORT = { sales: '②売上', cost: '③部門別集計表', personnel: '④人件費', labor: '⑤労働時間' };
@@ -468,14 +468,18 @@
     if (!r || !r.closing.suspects.length) { box.hidden = true; return; }
     var all = answersNow(), stored = storedAnswers(), auto = autoClosed();
     var left = r.closing.suspects.filter(function (s) { return !Object.prototype.hasOwnProperty.call(all, s.store_code); }).length;
-    box.appendChild(el('p', { class: 'ch' }, el('strong', { text: left ? '閉店の確かめ: あと ' + left + ' 店' : '閉店の確かめ: 答えました' }), el('span', { class: 'of', text: '売上が無いのに、費用・人件費が残っている店です。閉店なら、その月の単月から外します（累計には足します）。前の月に閉店の店は、自動で閉店にします。' })));
+    // 閉店処理済み: 前の月から閉店のままの店（前の月の答えが閉店・または前の月の累計に「〇月から閉店」）で、この月も閉店（2026-12-09 PO「確かめましたではなく、すでに閉店処理済みです」）
+    var since = r.closing.since || {};
+    var doneBefore = function (code) { return all[code] === true && !!(since[code] || auto[code]); };
+    var allDone = r.closing.suspects.every(function (s) { return doneBefore(s.store_code); });
+    box.appendChild(el('p', { class: 'ch' }, el('strong', { text: left ? '閉店の確かめ: あと ' + left + ' 店' : allDone ? '閉店の確かめ: すでに閉店処理済みです' : '閉店の確かめ: 答えました' }), el('span', { class: 'of', text: '売上が無いのに、費用・人件費が残っている店です。閉店なら、その月の単月から外します（累計には足します）。前の月に閉店の店は、自動で閉店にします。' })));
     var ul = el('ul');
     r.closing.suspects.forEach(function (s) {
       var a = Object.prototype.hasOwnProperty.call(all, s.store_code) ? all[s.store_code] : null;
       var nums = '粗利の費用 ' + fmtNum(s.gross_total, 0) + '・売上割の費用 ' + fmtNum(s.sales_alloc, 0) + '・一般管理費 ' + fmtNum(s.ga_total, 0) + '・人件費 ' + fmtNum(s.personnel, 0) + '（千円）・労働時間 ' + fmtNum(s.labor_hours, 1);
       var st = stored[s.store_code];
-      var isAuto = auto[s.store_code] && !Object.prototype.hasOwnProperty.call(state.answers, s.store_code) && !(st && st.month === state.month);
-      var past = isAuto ? '（' + mLabel(auto[s.store_code]) + 'に閉店 → 自動で閉店）' : st && st.month !== state.month ? '（' + (st.month ? mLabel(st.month) + 'は' : '前は') + (st.closed ? '閉店' : '続ける') + '）' : '';
+      var from = since[s.store_code] || auto[s.store_code];
+      var past = doneBefore(s.store_code) ? '（' + mLabel(from) + 'から閉店・処理済み）' : st && st.month !== state.month ? '（' + (st.month ? mLabel(st.month) + 'は' : '前は') + (st.closed ? '閉店' : '続ける') + '）' : '';
       ul.appendChild(el('li', { class: a === null ? '' : 'done' },
         el('span', { class: 'nm' }, String(s.store_name), el('span', { class: 'cd', text: '店番 ' + s.store_code + past })),
         el('span', { class: 'nums', text: nums }),

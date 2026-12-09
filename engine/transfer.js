@@ -326,15 +326,15 @@
       if (pc.size) firstRows(new SheetIO(wb, prevName)).forEach(function (r, code) { var m = CLOSED_NOTE_RE.exec(pc.get('C' + r) || ''); if (m) prevStart.set(code, { y: Number(m[1]), m: Number(m[2]) }); });
     }
     var selling = new Set(); salesMap.forEach(function (v, k) { if (v.sales) selling.add(unkey(k)[0]); });
-    var p = parseSheet(target), list = [], codes = [];
+    var p = parseSheet(target), list = [], codes = [], since = {};
     firstRows(wy).forEach(function (r, code) {
       if (isHiddenRow(wy, r)) return;
       var start = prevStart.get(code) || null;
-      if (closed.has(code)) { if (!start) { if (hardClosed.has(code)) return; start = { y: p.y, m: p.m }; } } // 店の一覧で閉店の店は、始めの月が分からないので付けない
+      if (closed.has(code)) { if (!start) { if (hardClosed.has(code)) return; start = { y: p.y, m: p.m }; } else since[code] = start.y + '.' + start.m; } // 店の一覧で閉店の店は、始めの月が分からないので付けない
       else if (!start || answers[code] === false || selling.has(code)) return;
       list.push({ ref: 'C' + r, text: closedNoteText(start, target) }); codes.push(code);
     });
-    return { list: list, codes: codes };
+    return { list: list, codes: codes, since: since }; // since: 前の月より前から閉店の店（店番 → 始めの月 'YYYY.M'）＝画面で「閉店処理済み」
   }
 
   // ── 表に出す店（2026-12-09 PO）: データの無い店は行を隠す（消さない＝式と合計が崩れず、データが戻れば出す） ──
@@ -865,7 +865,7 @@
 
     return {
       bytes: bytes, sheet: target, ytdSheet: ytdName, views: views,
-      closing: { suspects: suspects, unconfirmed: unconfirmed, closed: Array.from(closed), hardClosed: Array.from(hardClosed) },
+      closing: { suspects: suspects, unconfirmed: unconfirmed, closed: Array.from(closed), hardClosed: Array.from(hardClosed), since: cNotes.since },
       coverage: cover, corrections: corrections,
       skipped: { personnel: pers.skipped, labor: lab.skipped, cost: cost.skipped },
       notes: notes,
