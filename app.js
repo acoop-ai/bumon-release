@@ -1,4 +1,4 @@
-// 部門損益転記の画面（0.1.1）: 画面は「作る」と「管理（PO だけ）」の2つ。
+// 部門損益転記の画面（0.1.2）: 画面は「作る」と「管理（PO だけ）」の2つ。
 //   作る＝上に「1 元データを入れる」（受け口の横に ②③④⑤ と土台の札・止まる理由・閉店の確かめ）・その下に「2 確かめてダウンロード」（Excel と同じ見た目の表・単月と累計のタブ）。
 //   元データ4本がそろうと、ブラウザの中で、窓口（GAS）に置いた前の月の本を土台に検討表を作る（元データのファイルは外へ出さない）。
 //   ダウンロードは手元の本をすぐ渡し、同じ本を窓口に控える（次の月の土台）。同じ土台・同じ元データ・同じ答えなら、何回押しても控えは1つ。
@@ -11,7 +11,7 @@
   var C = window.APP_CONFIG || {};
   var I = window.BumonInputs, T = window.BumonTransfer, V = window.BumonView, L = window.BumonLogin, BK = window.BumonBook;
   var MB = window.Mitsubachi || null; // ミツバチの部品（_共通\ミツバチ の写し）。読めない端末では字だけで待つ
-  var APP_BUILD = 'bumon-web-0.1.1'; // 画面の版（ver.js と同じ字。公開のたびに上げる）
+  var APP_BUILD = 'bumon-web-0.1.2'; // 画面の版（ver.js と同じ字。公開のたびに上げる）
   var SESSION_KEY = 'bumon-transfer-session-v1';
   var KINDS = ['sales', 'cost', 'personnel', 'labor'];
   var KIND_SHORT = { sales: '②売上', cost: '③部門別集計表', personnel: '④人件費', labor: '⑤労働時間' };
@@ -614,7 +614,8 @@
   var revertArm = '';
   function renderBooks() {
     var tb = $('tBooks').tBodies[0]; clear(tb);
-    var list = state.ws.books.slice().sort(function (a, b) { return mVal(b.month) - mVal(a.month) || b.ver - a.ver; });
+    // 表に出すのは「使う」と、その月の「前の版」だけ。下げた・戻した本は出さない（窓口の中と記録には残る。PO 2026-12-09「消したほうがいい・訳が分からなくなる」）
+    var list = state.ws.books.filter(function (b) { return b.state === '使う' || (b.state === '前の版' && currentBook(b.month)); }).sort(function (a, b) { return mVal(b.month) - mVal(a.month) || b.ver - a.ver; });
     if (!list.length) { tb.appendChild(el('tr', null, el('td', { colspan: '8', class: 'dim', text: 'まだ本がありません。「直した本を入れる」で最初の土台を入れます。' }))); return; }
     list.forEach(function (b) {
       var acts = el('div', { class: 'acts' });
