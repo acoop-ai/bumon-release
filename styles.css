@@ -168,6 +168,10 @@ table.xl .sp.l { left: 0; } table.xl .sp.r { right: 0; justify-content: flex-end
 table.xl .sp.vb { align-items: flex-end; } table.xl .sp.vc { align-items: center; } table.xl .sp.vt { align-items: flex-start; }
 table.xl td.fz { position: sticky; z-index: 2; }
 table.xl td.n { font-variant-numeric: tabular-nums; }
+/* コメント（メモ）のあるセル: Excel と同じ右上の赤い三角・当てると字（title）。貼り付く列は sticky のまま（relative にしない） */
+table.xl td.cm { cursor: help; }
+table.xl td.cm:not(.fz):not(.st) { position: relative; }
+table.xl td.cm::after { content: ""; position: absolute; top: 0; right: 0; border-style: solid; border-width: 0 7px 7px 0; border-color: transparent #D32F2F transparent transparent; pointer-events: none; }
 .fh.fhx { box-shadow: 0 2px 4px rgba(0,0,0,.12); }
 
 .stopbox { max-width: 640px; padding: 10px 12px; border-radius: 10px; background: var(--ng-bg); color: var(--ng); font-size: 14px; display: grid; gap: 6px; }

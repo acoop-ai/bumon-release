@@ -13,9 +13,55 @@
   var te = new TextEncoder();
   var WS_TYPE = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet';
   var WS_CT = 'application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml';
+  var CM_TYPE = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/comments';
+  var VML_TYPE = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/vmlDrawing';
+  var CM_CT = 'application/vnd.openxmlformats-officedocument.spreadsheetml.comments+xml';
+  var VML_CT = 'application/vnd.openxmlformats-officedocument.vmlDrawing';
+  var REL_NS = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
+  // シートの中で legacyDrawing より後ろに来る物（この前に入れる）
+  var AFTER_LEGACY = ['legacyDrawingHF', 'drawingHF', 'picture', 'oleObjects', 'controls', 'webPublishItems', 'tableParts', 'extLst'];
   function fail(msg) { return X.fail(msg); }
+  function parseRels(xml) { var out = [], re = /<Relationship\b([^>]*?)\/>/g, m; while (xml && (m = re.exec(xml))) out.push(X.attrsOf(m[1])); return out; }
+  function relsXmlOf(list) { return '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' + list.map(function (r) { return '<Relationship Id="' + r.Id + '" Type="' + r.Type + '" Target="' + X.esc(r.Target) + '"' + (r.TargetMode ? ' TargetMode="' + r.TargetMode + '"' : '') + '/>'; }).join('') + '</Relationships>'; }
+  /** シートの rels の Target（xl/worksheets/ から見た場所）→ 本の中の場所 */
+  function resolveTarget(target) {
+    if (target.charAt(0) === '/') return target.slice(1);
+    var parts = ('xl/worksheets/' + target).split('/'), out = [];
+    parts.forEach(function (p) { if (p === '..') out.pop(); else if (p !== '.') out.push(p); });
+    return out.join('/');
+  }
+  /** コメント（メモ）の字: <t> を全部つなぐ */
+  function commentText(inner) { var t = '', re = /<t\b[^>]*>([\s\S]*?)<\/t>/g, m; while ((m = re.exec(inner))) t += X.unesc(m[1]); return t; }
+  /** コメントの吹き出し（VML）。Excel はこれが無いと印（赤い三角）も吹き出しも出さない。id はほかの吹き出しと重ねない（block ごとに 1024） */
+  function vmlOf(notes, block) {
+    var shapes = notes.map(function (n, k) {
+      var rc = X.splitRef(n.ref), ci = rc.c - 1, ri = rc.r - 1;
+      return '<v:shape id="_x0000_s' + (block * 1024 + 1 + k) + '" type="#_x0000_t202" style="position:absolute;margin-left:80pt;margin-top:2pt;width:220pt;height:48pt;z-index:' + (k + 1) + ';visibility:hidden" fillcolor="#ffffe1" o:insetmode="auto">' +
+        '<v:fill color2="#ffffe1"/><v:shadow on="t" color="black" obscured="t"/><v:path o:connecttype="none"/>' +
+        '<v:textbox style="mso-direction-alt:auto"><div style="text-align:left"></div></v:textbox>' +
+        '<x:ClientData ObjectType="Note"><x:MoveWithCells/><x:SizeWithCells/><x:Anchor>' + (ci + 1) + ', 15, ' + Math.max(0, ri - 1) + ', 2, ' + (ci + 5) + ', 15, ' + (ri + 3) + ', 2</x:Anchor><x:AutoFill>False</x:AutoFill><x:Row>' + ri + '</x:Row><x:Column>' + ci + '</x:Column></x:ClientData></v:shape>';
+    });
+    return '<xml xmlns:v="urn:schemas-microsoft-com:vml" xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:x="urn:schemas-microsoft-com:office:excel">' +
+      '<o:shapelayout v:ext="edit"><o:idmap v:ext="edit" data="' + block + '"/></o:shapelayout>' +
+      '<v:shapetype id="_x0000_t202" coordsize="21600,21600" o:spt="202" path="m,l,21600r21600,l21600,xe"><v:stroke joinstyle="miter"/><v:path gradientshapeok="t" o:connecttype="rect"/></v:shapetype>' +
+      shapes.join('') + '</xml>';
+  }
+  function commentsXmlOf(notes, author) {
+    return '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<comments xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><authors><author>' + X.esc(author || '') + '</author></authors><commentList>' +
+      notes.map(function (n) { return '<comment ref="' + n.ref + '" authorId="0"><text><t xml:space="preserve">' + X.esc(n.text) + '</t></text></comment>'; }).join('') + '</commentList></comments>';
+  }
+  /** シートの XML の legacyDrawing を、rid に差し替える（rid が無ければ外す） */
+  function withLegacy(xml, rid) {
+    xml = xml.replace(/<legacyDrawing\b[^>]*\/>/g, '');
+    if (!rid) return xml;
+    if (!/<worksheet\b[^>]*\bxmlns:r=/.test(xml)) xml = xml.replace(/<worksheet\b/, '<worksheet xmlns:r="' + REL_NS + '"');
+    var tag = '<legacyDrawing r:id="' + rid + '"/>', at = -1;
+    AFTER_LEGACY.forEach(function (n) { var i = xml.search(new RegExp('<' + n + '\\b')); if (i >= 0 && (at < 0 || i < at)) at = i; });
+    if (at < 0) at = xml.lastIndexOf('</worksheet>');
+    return xml.slice(0, at) + tag + xml.slice(at);
+  }
 
-  /** 本を開く → { names(), has(name), model(name), clone(src, dst), remove(name), setActive(name), compute(name), save() } */
+  /** 本を開く → { names(), has(name), model(name), clone(src, dst), remove(name), setActive(name), comments(name), setComments(name, list), compute(name), save() } */
   async function openWorkbook(bytes) {
     var book = await X.openBook(bytes); // 中身を全部解いて持つ
     var files = book.files;
@@ -59,9 +105,33 @@
       files.forEach(function (v, k) { used[k] = 1; });
       var n = 1; while (used['xl/worksheets/sheet' + n + '.xml']) n++;
       var maxId = Math.max.apply(null, sheets.map(function (x) { return x.sheetId; }));
-      var rels = 'xl/worksheets/_rels/' + s.path.split('/').pop() + '.rels';
-      if (files.has(rels)) files.set('xl/worksheets/_rels/sheet' + n + '.xml.rels', files.get(rels));
+      // つながり（rels）も写す。コメントとその吹き出しは写さない（同じ部品を2つのシートで持つと Excel が直しを求める・写した先のコメントは使う側が決め直す）
+      var srcRels = parseRels(text(relsOf(s))), hasCm = srcRels.some(function (r) { return r.Type === CM_TYPE; });
+      var keepRels = hasCm ? srcRels.filter(function (r) { return r.Type !== CM_TYPE && r.Type !== VML_TYPE; }) : srcRels;
+      if (keepRels.length) files.set('xl/worksheets/_rels/sheet' + n + '.xml.rels', te.encode(relsXmlOf(keepRels)));
+      if (hasCm) xml = withLegacy(xml, null);
       sheets.push({ name: dst, sheetId: maxId + 1, rid: nextRid(), state: 'visible', path: 'xl/worksheets/sheet' + n + '.xml', model: null, xml: xml });
+    }
+    function relsOf(s) { return 'xl/worksheets/_rels/' + s.path.split('/').pop() + '.rels'; }
+    /** シートのコメント（メモ）→ Map（セルの場所 → 字） */
+    function comments(name) {
+      var s = need(name), out = new Map();
+      if (s.notes) { s.notes.forEach(function (n) { out.set(n.ref, n.text); }); return out; }
+      parseRels(text(relsOf(s))).forEach(function (r) {
+        if (r.Type !== CM_TYPE) return;
+        var xml = text(resolveTarget(r.Target)); if (!xml) return;
+        var re = /<comment\b([^>]*)>([\s\S]*?)<\/comment>/g, m;
+        while ((m = re.exec(xml))) { var a = X.attrsOf(m[1]); if (a.ref) out.set(a.ref, commentText(m[2])); }
+      });
+      return out;
+    }
+    /** シートのコメントを、この並びに替える（[{ ref: 'C198', text }]・空ならコメントを外す）。書くのは保存のとき。author は吹き出しの書き手の名前 */
+    function setComments(name, list, author) {
+      var s = need(name), rels = parseRels(text(relsOf(s)));
+      // 吹き出し（VML）はコメントのほかに、ボタンなどの部品にも使う。コメント無しで VML を持つシートは作り直すと部品が壊れるので止める
+      if (rels.some(function (r) { return r.Type === VML_TYPE; }) && !rels.some(function (r) { return r.Type === CM_TYPE; })) throw fail('「' + name + '」シートには、コメントでない図形（ボタンなど）があるため、コメントを付けられません。');
+      s.notes = (list || []).filter(function (n) { return n && n.ref && n.text; }).map(function (n) { X.splitRef(n.ref); return { ref: n.ref, text: String(n.text) }; });
+      s.noteAuthor = author || '';
     }
     function nextRid() {
       var ids = Object.keys(relMap).concat(sheets.map(function (x) { return x.rid; }));
@@ -155,11 +225,42 @@
     async function save(opts) {
       opts = opts || {};
       var out = new Map(files);
+      var dropped = []; // 使わなくなったコメントと吹き出しの部品（どのシートからも指されなければ消す）
+      var noteParts = function (rp) { parseRels(out.has(rp) ? td.decode(out.get(rp)) : null).forEach(function (r) { if (r.Type === CM_TYPE || r.Type === VML_TYPE) dropped.push(resolveTarget(r.Target)); }); };
       removedPaths.forEach(function (p) {
         if (sheets.some(function (s) { return s.path === p; })) return;
-        out.delete(p); out.delete('xl/worksheets/_rels/' + p.split('/').pop() + '.rels');
+        var rp = 'xl/worksheets/_rels/' + p.split('/').pop() + '.rels';
+        noteParts(rp); out.delete(p); out.delete(rp);
       });
-      sheets.forEach(function (s) { if (s.model || s.xml !== null) out.set(s.path, te.encode(sheetXml(s))); });
+      // コメント（setComments で決めたシートだけ）: コメントの部品・吹き出し（VML）・シートの rels と legacyDrawing を作り直す
+      var newParts = [], block = 0;
+      sheets.forEach(function (s) { if (s.notes) noteParts(relsOf(s)); });
+      out.forEach(function (v, k) { if (!/\.vml$/i.test(k)) return; var d = /<o:idmap\b[^>]*\bdata="([^"]*)"/.exec(td.decode(v)); if (d) d[1].split(',').forEach(function (x) { block = Math.max(block, Number(x) || 0); }); });
+      sheets.forEach(function (s) {
+        var xml = (s.model || s.xml !== null || s.notes) ? sheetXml(s) : null;
+        if (s.notes) {
+          var rp = relsOf(s), rels = parseRels(out.has(rp) ? td.decode(out.get(rp)) : null).filter(function (r) { return r.Type !== CM_TYPE && r.Type !== VML_TYPE; });
+          var rid = null;
+          if (s.notes.length) {
+            var k = 1; while (out.has('xl/comments' + k + '.xml') || out.has('xl/drawings/vmlDrawing' + k + '.vml')) k++;
+            var used = {}; rels.forEach(function (r) { used[r.Id] = 1; });
+            var nid = function () { var i = 1; while (used['rId' + i]) i++; used['rId' + i] = 1; return 'rId' + i; };
+            var cid = nid(); rid = nid(); block++;
+            rels.push({ Id: cid, Type: CM_TYPE, Target: '../comments' + k + '.xml' });
+            rels.push({ Id: rid, Type: VML_TYPE, Target: '../drawings/vmlDrawing' + k + '.vml' });
+            out.set('xl/comments' + k + '.xml', te.encode(commentsXmlOf(s.notes, s.noteAuthor)));
+            out.set('xl/drawings/vmlDrawing' + k + '.vml', te.encode(vmlOf(s.notes, block)));
+            newParts.push('/xl/comments' + k + '.xml');
+          }
+          if (rels.length) out.set(rp, te.encode(relsXmlOf(rels))); else out.delete(rp);
+          xml = withLegacy(xml, rid);
+        }
+        if (xml !== null) out.set(s.path, te.encode(xml));
+      });
+      var still = new Set();
+      sheets.forEach(function (s) { var rp = relsOf(s); parseRels(out.has(rp) ? td.decode(out.get(rp)) : null).forEach(function (r) { still.add(resolveTarget(r.Target)); }); });
+      var gone = dropped.filter(function (p, i) { return dropped.indexOf(p) === i && !still.has(p) && out.has(p); });
+      gone.forEach(function (p) { out.delete(p); });
       // workbook.xml: シートの並び・絞り込みの名前・開くシート・計算の印
       var activeIdx = Math.max(0, sheets.findIndex(function (s) { return s.name === activeName; }));
       var sheetsXml = '<sheets>' + sheets.map(function (s) {
@@ -210,6 +311,11 @@
         .replace(/<Override\b[^>]*PartName="\/xl\/calcChain\.xml"[^>]*\/>/, '')
         .replace(/<Override\b[^>]*PartName="\/xl\/worksheets\/sheet\d+\.xml"[^>]*\/>/g, '');
       ct = ct.replace('</Types>', sheets.map(function (s) { return '<Override PartName="/' + s.path + '" ContentType="' + WS_CT + '"/>'; }).join('') + '</Types>');
+      gone.forEach(function (p) { ct = ct.replace(new RegExp('<Override\\b[^>]*PartName="/' + p.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '"[^>]*/>', 'g'), ''); });
+      if (newParts.length) {
+        if (!/<Default\b[^>]*\bExtension="vml"/i.test(ct)) ct = ct.replace(/(<Types\b[^>]*>)/, '$1<Default Extension="vml" ContentType="' + VML_CT + '"/>');
+        ct = ct.replace('</Types>', newParts.map(function (p) { return '<Override PartName="' + p + '" ContentType="' + CM_CT + '"/>'; }).join('') + '</Types>');
+      }
       out.set('[Content_Types].xml', te.encode(ct));
       // app.xml: シート名の一覧
       var app = text('docProps/app.xml');
@@ -231,7 +337,7 @@
       book: book,
       names: function () { return sheets.map(function (s) { return s.name; }); },
       has: function (name) { return !!find(name); },
-      model: model, clone: clone, remove: remove, setActive: setActive, clearTabColor: clearTabColor,
+      model: model, clone: clone, remove: remove, setActive: setActive, clearTabColor: clearTabColor, comments: comments, setComments: setComments,
       expandShared: expandShared, compute: compute, save: save,
       addString: function (t) { return X.addSst(book, t); },
       valueOf: function (cell) { return X.valueOf(book, cell); }

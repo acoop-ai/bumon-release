@@ -1,4 +1,4 @@
-// 部門損益転記の画面（0.1.5）: 画面は「作る」と「管理（PO だけ）」の2つ。
+// 部門損益転記の画面（0.1.6）: 画面は「作る」と「管理（PO だけ）」の2つ。
 //   作る＝上に「1 元データを入れる」（受け口の横に ②③④⑤ と土台の札・止まる理由・閉店の確かめ）・その下に「2 確かめてダウンロード」（Excel と同じ見た目の表・単月と累計のタブ）。
 //   元データを入れる前の 2 は、窓口のいちばん新しい本（例 8月）をそのまま見せて落とせる（控えない）。
 //   元データ4本がそろうと、ブラウザの中で、窓口（GAS）に置いた前の月の本を土台に検討表を作る（元データのファイルは外へ出さない）。
@@ -12,7 +12,7 @@
   var C = window.APP_CONFIG || {};
   var I = window.BumonInputs, T = window.BumonTransfer, V = window.BumonView, L = window.BumonLogin, BK = window.BumonBook;
   var MB = window.Mitsubachi || null; // ミツバチの部品（_共通\ミツバチ の写し）。読めない端末では字だけで待つ
-  var APP_BUILD = 'bumon-web-0.1.5'; // 画面の版（ver.js と同じ字。公開のたびに上げる）
+  var APP_BUILD = 'bumon-web-0.1.6'; // 画面の版（ver.js と同じ字。公開のたびに上げる）
   var SESSION_KEY = 'bumon-transfer-session-v1';
   var KINDS = ['sales', 'cost', 'personnel', 'labor'];
   var KIND_SHORT = { sales: '②売上', cost: '③部門別集計表', personnel: '④人件費', labor: '⑤労働時間' };

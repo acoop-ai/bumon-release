@@ -224,7 +224,7 @@
     opts = opts || {};
     var sh = views.sheets[i];
     var st = stylesOf(views);
-    var sheet = sh.sheet, sst = views.sst;
+    var sheet = sh.sheet, sst = views.sst, notes = sh.comments && sh.comments.size ? sh.comments : null; // sh.comments: Map（セルの場所 → 字）・book.js の comments(name)
     var head = sheet.head;
     var fmt = X.attrsOf((/<sheetFormatPr\b([^>]*)\/>/.exec(head) || [])[1] || '');
     var defW = Number(fmt.defaultColWidth || (Number(fmt.baseColWidth || 8) + 0.71)), defH = Number(fmt.defaultRowHeight || 13.2);
@@ -308,6 +308,7 @@
           while (ci >= 0 && ci < cols.length && !hasText(r, cols[ci].c) && !(freezeCols && cols[ci].c >= freezeFrom && cols[ci].c <= freezeCols)) { w += cols[ci].px; ci += step; }
           if (w > col.px) { cell.ov = h === 'left' ? 'l' : 'r'; cell.ovw = w; cell.ovv = xf.v; }
         }
+        if (notes && notes.has(X.colName(c) + r)) cell.note = notes.get(X.colName(c) + r); // コメント（メモ）: 表では右上の印と、当てると出る字（Excel と同じ）
         if (fz) { cell.fz = true; cell.left = leftOf[c] - fzLeft0; }
         if (stk) cell.st = true;
         if (isNum) cell.num = true;
@@ -324,7 +325,7 @@
     return model.classes.map(function (k) { return 'table.' + prefix + ' td.' + k.name + '{' + k.decl + '}'; }).join('\n');
   }
   /**
-   * 描くための形 → 表（DOM）。見出しの行は tr.hd・貼り付く左の列は td.fz（left は貼り付く列の左はしから）・はみ出す字は span.sp
+   * 描くための形 → 表（DOM）。見出しの行は tr.hd・貼り付く左の列は td.fz（left は貼り付く列の左はしから）・はみ出す字は span.sp・コメントのあるセルは td.cm（title に字）
    *   字はすべて textContent で入れる（本の中の字を HTML として使わない）
    */
   function toDom(model, prefix, doc) {
@@ -345,6 +346,7 @@
         if (c.rs) td.rowSpan = c.rs;
         if (c.fz) td.style.left = c.left + 'px';
         if (c.st) { td.className += ' st'; td.style.top = row.top + 'px'; } // 見出しの行は上に貼り付く（枠の中で）
+        if (c.note) { td.className += ' cm'; td.title = c.note; } // 印は td.cm（使う側の CSS）・字は当てると出る
         if (c.ov) { var sp = doc.createElement('span'); sp.className = 'sp ' + c.ov + ' v' + (c.ovv === 'center' ? 'c' : c.ovv === 'top' ? 't' : 'b'); sp.style.width = c.ovw + 'px'; sp.textContent = c.text; td.appendChild(sp); }
         else if (c.text) td.textContent = c.text;
         tr.appendChild(td);

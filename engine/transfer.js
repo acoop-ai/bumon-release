@@ -307,6 +307,36 @@
     return { cleared: Array.from(cleared), restored: Array.from(restored) };
   }
 
+  // ── 閉店の店の累計: いつまでの累計かを、店名のセル（C）のコメントで示す（親子店舗は表の上の注記）。2026-12-09 PO「⚠などのマークでホバーしてコメントが出れば十分」・印刷には出なくてよい ──
+  //   閉店と答えた月から、閉店のあいだは次の月へ引き継ぐ（前の月の累計のコメントから始めの月を読む）。続けるに戻した・売上が戻った・累計に出さない店は付けない。
+  var CLOSED_NOTE_RE = /^(\d{4})年(\d{1,2})月から閉店/;
+  function closedNoteText(start, target) {
+    var t = parseSheet(target), fy = t.m >= 4 ? t.y : t.y - 1;
+    var head = start.y + '年' + start.m + '月から閉店。';
+    if (start.y * 12 + start.m <= fy * 12 + 4) return head + 'この年度の累計は残った費用だけ';
+    return head + '累計は' + (start.m === 1 ? 12 : start.m - 1) + '月までの営業と、' + start.m + '月からの残った費用';
+  }
+  /** 店ごとの最初の行（店名のセル C にコメントを付ける行） */
+  function firstRows(ws) { var m = new Map(); for (var r = 6; r <= ws.maxRow; r++) { var code = ws.code(r); if (code && ws.dept(r) && !m.has(code)) m.set(code, r); } return m; }
+  function isHiddenRow(ws, r) { var row = ws.md.byRow.get(r); return !!row && /\bhidden="(1|true)"/.test(row.attrs); }
+  function closedNotes(wb, wy, target, closed, hardClosed, answers, salesMap) {
+    var prevName = prevSheet(target) + '累計', prevStart = new Map();
+    if (wb.has(prevName)) {
+      var pc = wb.comments(prevName);
+      if (pc.size) firstRows(new SheetIO(wb, prevName)).forEach(function (r, code) { var m = CLOSED_NOTE_RE.exec(pc.get('C' + r) || ''); if (m) prevStart.set(code, { y: Number(m[1]), m: Number(m[2]) }); });
+    }
+    var selling = new Set(); salesMap.forEach(function (v, k) { if (v.sales) selling.add(unkey(k)[0]); });
+    var p = parseSheet(target), list = [], codes = [];
+    firstRows(wy).forEach(function (r, code) {
+      if (isHiddenRow(wy, r)) return;
+      var start = prevStart.get(code) || null;
+      if (closed.has(code)) { if (!start) { if (hardClosed.has(code)) return; start = { y: p.y, m: p.m }; } } // 店の一覧で閉店の店は、始めの月が分からないので付けない
+      else if (!start || answers[code] === false || selling.has(code)) return;
+      list.push({ ref: 'C' + r, text: closedNoteText(start, target) }); codes.push(code);
+    });
+    return { list: list, codes: codes };
+  }
+
   // ── 表に出す店（2026-12-09 PO）: データの無い店は行を隠す（消さない＝式と合計が崩れず、データが戻れば出す） ──
   //   単月＝その月にデータ（売上・費用・人件費・時間）が無い店／累計＝4月からデータが無い店。
   //   親子店舗＝データのある店が2店そろう月だけ単月に出す。そろわなくなった月から、累計は前の月末の数字で止めて、表の上（H3）に注記。
@@ -677,7 +707,7 @@
       sheets: names.map(function (n) {
         var m = wb.model(n), merges = [], re = /<mergeCell\b[^>]*ref="([^"]+)"/g, g;
         while ((g = re.exec(m.tail))) merges.push(X.rangeOf(g[1]));
-        return { name: n, sheet: m, merges: merges };
+        return { name: n, sheet: m, merges: merges, comments: wb.comments(n) };
       })
     };
   }
@@ -810,6 +840,10 @@
     if (area.restored.length) notes.push('面積の配分（Z）を累計の値に戻した店（閉店でなくなった）: ' + area.restored.map(function (c) { return tmplName.get(c) || c; }).join('・'));
     var visY = showStores(wy, bakeryHidden(target));
     var oyY = showOyakoYtd(wy, oyS.on, visY.active, target, isApril);
+    var cNotes = closedNotes(wb, wy, target, closed, hardClosed, answers, salesMap);
+    wb.setComments(ytdName, cNotes.list, '部門損益転記');
+    var closedNoted = cNotes.codes.map(function (c) { return tmplName.get(c) || c; });
+    if (closedNoted.length) notes.push('累計の店名にコメントを付けた閉店の店（いつまでの累計か）: ' + closedNoted.join('・'));
     var renamed = isApril ? renameOyako(ws, wy, vis.active) : [];
     var mon = parseSheet(target).m + '月';
     if (vis.hidden.length) notes.push('単月に出さない店（' + mon + 'のデータなし）: ' + vis.hidden.join('・'));
@@ -836,7 +870,7 @@
       skipped: { personnel: pers.skipped, labor: lab.skipped, cost: cost.skipped },
       notes: notes,
       counts: { sales: salesMap.size, personnel: persMap.size, labor: laborMap.size, cost: costMap.size, rows: idx.rows.size, bakeryHidden: hidden + hiddenY, dissolvedBlanked: blanked + blankedY, areaFormulaFixed: fixedL, formulas: c1.formulas + c2.formulas, formulaErrors: c1.errors + c2.errors },
-      shown: { hiddenSingle: vis.hidden, hiddenYtd: visY.hidden, oyakoOffSingle: oyS.off, oyakoOffYtd: oyY.off, oyakoFrozen: oyY.frozen, oyakoCleared: oyY.cleared, renamed: renamed },
+      shown: { hiddenSingle: vis.hidden, hiddenYtd: visY.hidden, oyakoOffSingle: oyS.off, oyakoOffYtd: oyY.off, oyakoFrozen: oyY.frozen, oyakoCleared: oyY.cleared, renamed: renamed, closedNoted: closedNoted },
       ms: ms
     };
   }
@@ -849,6 +883,6 @@
     return { sheet: month, ytdSheet: ytd, views: viewsOf(wb, ytd ? [month, ytd] : [month]) };
   }
 
-  var api = { buildMonth: buildMonth, viewBook: viewBook, _internal: { buildSales: buildSales, buildPersonnel: buildPersonnel, buildLabor: buildLabor, buildCost: buildCost, distribute: distribute, reiwa: reiwa, prevSheet: prevSheet, tidyPast: tidyPast, oyakoName: oyakoName, SheetIO: SheetIO, showStores: showStores, showOyakoSingle: showOyakoSingle, oyakoBlocks: oyakoBlocks } };
+  var api = { buildMonth: buildMonth, viewBook: viewBook, _internal: { buildSales: buildSales, buildPersonnel: buildPersonnel, buildLabor: buildLabor, buildCost: buildCost, distribute: distribute, reiwa: reiwa, prevSheet: prevSheet, tidyPast: tidyPast, oyakoName: oyakoName, SheetIO: SheetIO, showStores: showStores, showOyakoSingle: showOyakoSingle, oyakoBlocks: oyakoBlocks, closedNoteText: closedNoteText } };
   if (isNode) module.exports = api; else root.BumonTransfer = api;
 })(typeof window !== 'undefined' ? window : globalThis);
