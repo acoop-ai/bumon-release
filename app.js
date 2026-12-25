@@ -12,7 +12,7 @@
   var C = window.APP_CONFIG || {};
   var I = window.BumonInputs, T = window.BumonTransfer, V = window.BumonView, L = window.BumonLogin, BK = window.BumonBook;
   var MB = window.Mitsubachi || null; // ミツバチの部品（_共通\ミツバチ の写し）。読めない端末では字だけで待つ
-  var APP_BUILD = 'bumon-web-0.1.8'; // 画面の版（ver.js と同じ字。公開のたびに上げる）
+  var APP_BUILD = 'bumon-web-0.1.9'; // 画面の版（ver.js と同じ字。公開のたびに上げる）
   var SESSION_KEY = 'bumon-transfer-session-v1';
   var KINDS = ['sales', 'cost', 'personnel', 'labor'];
   var KIND_SHORT = { sales: '②売上', cost: '③部門別集計表', personnel: '④人件費', labor: '⑤労働時間' };
